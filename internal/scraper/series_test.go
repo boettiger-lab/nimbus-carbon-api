@@ -59,6 +59,8 @@ func TestSeriesTwoMemberCard(t *testing.T) {
 	}
 	f.ranges[q["gen"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus", t0, 20, 10), rs("q36-mtp", "nimbus3", t0, 0, 10, 2)}
 	f.ranges[q["prompt"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus", t0, 0, 0), rs("q36-mtp", "nimbus3", t0, 0, 0, 1)}
+	f.ranges[q["itl"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus", t0, 0.5, 0.25), rs("q36-mtp", "nimbus3", t0, 0, 0.25, 0.1)}
+	f.ranges[q["hits"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus3", t0, 0, 0, 0.25)}
 	f.ranges[q["running"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus", t0, 1, 2), rs("q36-mtp", "nimbus3", t0, 0, 1, 0)}
 	f.ranges[q["kv"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus", t0, 10, 30), rs("q36-mtp", "nimbus3", t0, 0, 20, 5)}
 	f.ranges[q["accepted"]] = []prom.RangeSeries{rs("q36-mtp", "nimbus", t0, 3, 3), rs("q36-mtp", "nimbus3", t0, 0, 1)}
@@ -85,7 +87,13 @@ func TestSeriesTwoMemberCard(t *testing.T) {
 	approx(t, "power step 1 (both members)", p[t0+60], 80)
 	approx(t, "power step 2", p[t0+120], 38)
 	approx(t, "co2 g/h step 1", line(t, ms, "co2_grams_per_hour", "CO₂")[t0+60], 80*0.198)
-	approx(t, "gen step 1", line(t, ms, "tokens_per_sec", "Generation")[t0+60], 20)
+	approx(t, "gen step 1", line(t, ms, "generation_tokens_per_sec", "All requests")[t0+60], 20)
+	dec := line(t, ms, "generation_tokens_per_sec", "Per request")
+	approx(t, "decode step 0", dec[t0], 40)
+	approx(t, "decode step 1 (summed parts)", dec[t0+60], 40)
+	approx(t, "decode step 2", dec[t0+120], 20)
+	approx(t, "computed prompt step 2", line(t, ms, "prompt_tokens_per_sec", "Computed")[t0+120], 0.75)
+	approx(t, "cached prompt step 2", line(t, ms, "prompt_tokens_per_sec", "Prefix cache")[t0+120], 0.25)
 	jpt := line(t, ms, "joules_per_token", "J/token")
 	approx(t, "J/token step 0", jpt[t0], 2)
 	approx(t, "J/token step 1", jpt[t0+60], 4)
