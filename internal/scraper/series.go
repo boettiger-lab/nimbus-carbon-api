@@ -80,6 +80,7 @@ func (c Config) seriesQueries(w string) map[string]string {
 		"power":    c.attributedPower(w, c.presence()),
 		"gen":      c.rate("vllm:generation_tokens_total", w),
 		"prompt":   c.rate("vllm:prompt_tokens_total", w),
+		"itl":      c.rate("vllm:inter_token_latency_seconds_sum", w),
 		"running":  c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_running{%%s}[%s])`, w)),
 		"waiting":  c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_waiting{%%s}[%s])`, w)),
 		"kv":       fmt.Sprintf(`avg by (%s) (avg_over_time(vllm:kv_cache_usage_perc{%s}[%s])) * 100`, modelLabels, c.vllmSelector(), w),
@@ -190,9 +191,21 @@ func (s *Scraper) ModelTimeSeries(id, rangeName string) (*ModelSeries, error) {
 		StepSeconds: int64(rng.Step.Seconds()),
 		Window:      rng.Window,
 		Metrics: map[string][]Series{
-			"power_watts":                {series("GPU power", power, 1)},
-			"co2_grams_per_hour":         {series("CO₂", co2, 2)},
-			"tokens_per_sec":             {series("Generation", plain["gen"], 2), series("Prompt", plain["prompt"], 2)},
+			"power_watts":        {series("GPU power", power, 1)},
+			"co2_grams_per_hour": {series("CO₂", co2, 2)},
+			// Generation and prompt get a chart each: prompt tokens (mostly
+			// prefix-cache hits on agentic work) run tens of times higher and
+			// flatten generation on a shared axis.
+			"generation_tokens_per_sec": {
+				// Every request's tokens over wall-clock time, idle included.
+				series("All requests", plain["gen"], 2),
+				// Speed while decoding, per request: the live card's decode figure.
+				series("Per request", ratio(plain["gen"], plain["itl"], 1), 2),
+			},
+			"prompt_tokens_per_sec": {
+				series("Computed", subSeries(plain["prompt"], plain["hits"]), 2),
+				series("Prefix cache", plain["hits"], 2),
+			},
 			"joules_per_token":           {series("J/token", jpt, 3)},
 			"requests":                   {series("Running", plain["running"], 2), series("Waiting", plain["waiting"], 2)},
 			"kv_cache_percent":           {series("KV cache", plain["kv"], 1)},
@@ -292,6 +305,16 @@ func addSeries(a, b map[int64]float64) map[int64]float64 {
 	}
 	for t, v := range b {
 		out[t] += v
+	}
+	return out
+}
+
+// subSeries is a minus b at a's timestamps, floored at 0 (the two come from
+// separate queries, so rounding can leave a hair below zero).
+func subSeries(a, b map[int64]float64) map[int64]float64 {
+	out := make(map[int64]float64, len(a))
+	for t, v := range a {
+		out[t] = math.Max(0, v-b[t])
 	}
 	return out
 }

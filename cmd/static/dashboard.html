@@ -694,7 +694,8 @@ function firstSeen(m) {
 const CHARTS = [
   {key: 'power_watts', title: 'GPU power', unit: 'W', d: 1},
   {key: 'co2_grams_per_hour', title: 'CO₂', unit: 'g/h', d: 2},
-  {key: 'tokens_per_sec', title: 'Throughput', unit: 'tok/s', d: 1},
+  {key: 'generation_tokens_per_sec', title: 'Generation', unit: 'tok/s', d: 1, note: 'all requests over wall-clock time; per request while decoding'},
+  {key: 'prompt_tokens_per_sec', title: 'Prompt', unit: 'tok/s', d: 1, note: 'computed or read from the prefix cache'},
   {key: 'joules_per_token', title: 'Energy per token', unit: 'J', d: 2, note: 'above 5 tok/s'},
   {key: 'requests', title: 'Requests', unit: '', d: 1, note: 'mean concurrency'},
   {key: 'kv_cache_percent', title: 'KV cache', unit: '%', d: 1, max: 100},
