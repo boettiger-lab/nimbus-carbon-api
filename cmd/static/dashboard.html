@@ -509,12 +509,14 @@ const toks = v => unit(num(v, 1), 'tok/s');
 // are shown per 1,000 tokens (the API reports them per token).
 const per1K = (v, u) => isNum(v) ? unit(num(v * 1000, v * 1000 < 10 ? 2 : 1), u) : NA;
 
+// The mean the decode speed is computed with, so the live boxes multiply out.
+const running = l => isNum(l.requests_running_mean) ? num(l.requests_running_mean, l.requests_running_mean % 1 ? 1 : 0) : compact(l.requests_running);
 function liveStats(m) {
   const l = m.live;
   return stat('Power', unit(num(l.power_watts, 1), 'W'), {carbon: true, title: 'GPU power, 5-minute mean, every GPU the model spans'})
     + statOrAverage(m, 'CO₂ / 1K tok', l.co2_mg_per_token, 'co2_mg_per_token_active', v => per1K(v, 'mg'),
         {carbon: true, title: 'At current draw, per 1,000 prompt + generated tokens, cached tokens included'}, 'Average per 1,000 tokens while working')
-    + stat('Run / wait', `${compact(l.requests_running)} / ${compact(l.requests_waiting)}`, {title: 'Peak requests running / waiting over the last 2 minutes'})
+    + stat('Run / wait', `${running(l)} / ${compact(l.requests_waiting)}`, {title: `Mean requests running at once while busy (peak ${compact(l.requests_running)}) / peak waiting, last 2 minutes. Decode = Per request × this mean`})
     + decodeStats(m, l.decode_tokens_per_sec, l.decode_tokens_per_sec_per_request, ' (2 min)')
     + prefillStat(l.prompt_tokens_per_sec, 'Prompt tokens processed per second, cached tokens included (2 min)')
     + specStat(l.spec_decode_accept_percent, ' (15 min)')

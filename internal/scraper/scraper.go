@@ -35,24 +35,26 @@ type Live struct {
 	CO2MgPerToken          *float64 `json:"co2_mg_per_token,omitempty"` // only while > 5 tok/s
 	PromptTokensPerSec     float64  `json:"prompt_tokens_per_sec"`
 	GenerationTokensPerSec float64  `json:"generation_tokens_per_sec"`
-	// DecodeTokensPerSec is the engine's generation speed WHILE generating,
-	// every concurrent request's tokens counted (see setDecode). Not diluted
+	// DecodeTokensPerSec is the engine's generation speed WHILE generating:
+	// DecodePerRequest × RequestsRunningMean (see setDecode). Not diluted
 	// by idle gaps, and MTP-correct (see methodology).
 	DecodeTokensPerSec *float64 `json:"decode_tokens_per_sec,omitempty"`
-	// DecodePerRequest is the speed one request sees; absent until a
-	// request has finished in the window.
-	DecodePerRequest  *float64 `json:"decode_tokens_per_sec_per_request,omitempty"`
-	RequestsRunning   float64  `json:"requests_running"`
-	RequestsWaiting   float64  `json:"requests_waiting"`
-	KVCachePercent    *float64 `json:"kv_cache_usage_percent,omitempty"`
-	GPUUtilPercent    *float64 `json:"gpu_util_percent,omitempty"`
-	RequestsPerHour   float64  `json:"requests_per_hour"`
-	TTFTP50Seconds    *float64 `json:"ttft_p50_seconds,omitempty"`
-	E2EP50Seconds     *float64 `json:"e2e_p50_seconds,omitempty"`
-	E2EP95Seconds     *float64 `json:"e2e_p95_seconds,omitempty"`
-	QueueP50Seconds   *float64 `json:"queue_p50_seconds,omitempty"`
-	PrefixHitPercent  *float64 `json:"prefix_cache_hit_percent,omitempty"`
-	SpecAcceptPercent *float64 `json:"spec_decode_accept_percent,omitempty"`
+	// DecodePerRequest is the speed one request sees.
+	DecodePerRequest *float64 `json:"decode_tokens_per_sec_per_request,omitempty"`
+	// RequestsRunning is the peak over 2 minutes; RequestsRunningMean the mean
+	// over the same 2 minutes while any was running, absent when none was.
+	RequestsRunning     float64  `json:"requests_running"`
+	RequestsRunningMean *float64 `json:"requests_running_mean,omitempty"`
+	RequestsWaiting     float64  `json:"requests_waiting"`
+	KVCachePercent      *float64 `json:"kv_cache_usage_percent,omitempty"`
+	GPUUtilPercent      *float64 `json:"gpu_util_percent,omitempty"`
+	RequestsPerHour     float64  `json:"requests_per_hour"`
+	TTFTP50Seconds      *float64 `json:"ttft_p50_seconds,omitempty"`
+	E2EP50Seconds       *float64 `json:"e2e_p50_seconds,omitempty"`
+	E2EP95Seconds       *float64 `json:"e2e_p95_seconds,omitempty"`
+	QueueP50Seconds     *float64 `json:"queue_p50_seconds,omitempty"`
+	PrefixHitPercent    *float64 `json:"prefix_cache_hit_percent,omitempty"`
+	SpecAcceptPercent   *float64 `json:"spec_decode_accept_percent,omitempty"`
 }
 
 // Aggregate is a model's record over one window, clipped to Prometheus
@@ -418,24 +420,40 @@ func setRatio(rc map[string]map[string]float64, name, num, den string, scale flo
 	rc[name] = out
 }
 
-// setDecode writes each card's decode speeds: "decode", the engine's, and
-// "decode_req", what one request sees. A card with no concurrency sample (a
-// request too short to be caught running) is taken as one request at a time.
-// An engine that times itself has its per-request counters read separately;
-// they move only when a request finishes, so the figure can be absent.
+// setDecode writes each card's decode speeds: "decode_req", what one request
+// sees, and "decode", the engine's. The engine's is ALWAYS the per-request
+// speed times the mean number of requests running ("conc", 1 when none was
+// caught), whatever the engine, so the two can never disagree with the
+// concurrency shown beside them: one request running means equal speeds.
 func setDecode(rc map[string]map[string]float64) {
-	setRatio(rc, "decode", "gen", "itl", 1)
-	rc["decode_req"] = map[string]float64{}
-	for k, v := range rc["decode"] {
-		if rc["enginetimed"][k] > 0 {
-			if s := rc["req_s"][k]; s > 0 && rc["req_tok"][k] > 0 {
-				rc["decode_req"][k] = rc["req_tok"][k] / s
+	setRatio(rc, "timed", "gen", "itl", 1)
+	setRatio(rc, "finished", "req_tok", "req_s", 1)
+	rc["decode"], rc["decode_req"] = map[string]float64{}, map[string]float64{}
+	for _, src := range []string{"timed", "finished"} {
+		for k := range rc[src] {
+			conc := math.Max(1, rc["conc"][k])
+			v := perRequestSpeed(rc["timed"][k], rc["finished"][k], conc, rc["enginetimed"][k] > 0)
+			if v > 0 {
+				rc["decode_req"][k], rc["decode"][k] = v, v*conc
 			}
-			continue
 		}
-		rc["decode_req"][k] = v
-		rc["decode"][k] = v * math.Max(1, rc["conc"][k])
 	}
+}
+
+// perRequestSpeed is the decode speed one request sees. timed is generated
+// tokens over the engine's decode seconds. vLLM and TensorFold add those up
+// per request, so it is the answer. Basalt (engineTimed) counts its own busy
+// time instead, which leaves out the gaps between steps and reads 10-15%
+// above what a client measures; its finished requests' own tokens and seconds
+// are used, and its busy time only while no request has finished.
+func perRequestSpeed(timed, finished, conc float64, engineTimed bool) float64 {
+	if !engineTimed {
+		return timed
+	}
+	if finished > 0 {
+		return finished
+	}
+	return timed / conc
 }
 
 // latencyHistograms are the vLLM histograms whose percentiles a card shows.
@@ -632,6 +650,10 @@ func (s *Scraper) refreshLive() {
 		ids[id] = true
 	}
 	rc := s.toCards(r, ids, liveKinds)
+	// Rounded as shown, so the card's numbers multiply out exactly.
+	for k, v := range rc["conc"] {
+		rc["conc"][k] = round(v, 1)
+	}
 	setDecode(rc)
 	setRatio(rc, "prefix", "hits", "lookups", 100)
 	setRatio(rc, "accept", "accepted", "drafted", 100)
@@ -692,8 +714,14 @@ func buildLive(r map[string]map[string]float64, id string, intensity float64) *L
 		SpecAcceptPercent:      ptr(r["accept"], id, 1),
 	}
 	if d, ok := r["decode"][id]; ok && d > 0 {
-		l.DecodeTokensPerSec = ptr(r["decode"], id, 1)
-		l.DecodePerRequest = ptr(r["decode_req"], id, 1)
+		perReq := round(r["decode_req"][id], 1)
+		engine := round(perReq*math.Max(1, r["conc"][id]), 1)
+		l.DecodePerRequest, l.DecodeTokensPerSec = &perReq, &engine
+	}
+	if running > 0 || l.DecodeTokensPerSec != nil {
+		mean := math.Max(1, r["conc"][id])
+		l.RequestsRunningMean = &mean
+		l.RequestsRunning = math.Max(running, math.Ceil(mean))
 	}
 	if tok := prompt + gen; tok > 5 && power > 0 {
 		v := round(carbon.MgPerToken(power, intensity, tok), 7)
