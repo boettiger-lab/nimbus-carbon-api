@@ -180,6 +180,13 @@ func (c Config) engineTimed(w string) string {
 		modelLabels, c.vllmSelector(), w)
 }
 
+// Basalt's per-request counters: each finished request's own tokens and decode
+// seconds, so their ratio is the speed one request sees.
+const (
+	basaltRequestTokens  = "basalt_generation_tokens_total"
+	basaltRequestSeconds = "basalt_decode_seconds_total"
+)
+
 // overTime evaluates fn(expr) over window w at a 1-minute resolution.
 func overTime(fn, expr, w string) string {
 	return fmt.Sprintf(`%s((%s)[%s:1m])`, fn, expr, w)

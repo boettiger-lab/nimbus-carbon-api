@@ -18,7 +18,7 @@ func TestGramsPerHour(t *testing.T) {
 
 func TestMgPerToken(t *testing.T) {
 	got := MgPerToken(100, BerkeleyIntensity, 50)
-	want := 100 * BerkeleyIntensity * 0.2778 / 50
+	want := 100 * BerkeleyIntensity / 3.6 / 50
 	if got != want {
 		t.Errorf("MgPerToken(100, %v, 50) = %v, want %v", BerkeleyIntensity, got, want)
 	}

@@ -83,6 +83,8 @@ func (c Config) seriesQueries(w string) map[string]string {
 		"itl":         c.rate("vllm:inter_token_latency_seconds_sum", w),
 		"conc":        c.concurrency(w, concurrencySampling(w)),
 		"enginetimed": c.engineTimed(w),
+		"req_tok":     c.rate(basaltRequestTokens, w),
+		"req_s":       c.rate(basaltRequestSeconds, w),
 		"running":     c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_running{%%s}[%s])`, w)),
 		"waiting":     c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_waiting{%%s}[%s])`, w)),
 		"kv":          fmt.Sprintf(`avg by (%s) (avg_over_time(vllm:kv_cache_usage_perc{%s}[%s])) * 100`, modelLabels, c.vllmSelector(), w),
@@ -110,12 +112,16 @@ func concurrencySampling(w string) string {
 	return "1m"
 }
 
-// decodeSeries is setDecode at every timestamp: the engine's speed and, where
-// the engine does not time only itself, the speed one request sees.
+// decodeSeries is setDecode at every timestamp: the engine's speed and the
+// speed one request sees.
 func decodeSeries(plain map[string]map[int64]float64) (engine, perRequest map[int64]float64) {
 	engine, perRequest = ratio(plain["gen"], plain["itl"], 1), map[int64]float64{}
+	requests := ratio(plain["req_tok"], plain["req_s"], 1)
 	for t, v := range engine {
 		if plain["enginetimed"][t] > 0 {
+			if r, ok := requests[t]; ok && r > 0 {
+				perRequest[t] = r
+			}
 			continue
 		}
 		perRequest[t] = v
@@ -234,7 +240,7 @@ func (s *Scraper) ModelTimeSeries(id, rangeName string) (*ModelSeries, error) {
 				series("Computed", subSeries(plain["prompt"], plain["hits"]), 2),
 				series("Prefix cache", plain["hits"], 2),
 			},
-			"joules_per_token":           {series("J/token", jpt, 3)},
+			"joules_per_token":           {series("J/token", jpt, 6)},
 			"requests":                   {series("Running", plain["running"], 2), series("Waiting", plain["waiting"], 2)},
 			"kv_cache_percent":           {series("KV cache", plain["kv"], 1)},
 			"spec_decode_accept_percent": {series("Accepted", ratio(plain["accepted"], plain["drafted"], 100), 1)},

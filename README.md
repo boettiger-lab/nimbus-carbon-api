@@ -228,7 +228,7 @@ appears only if a query failed. An unknown id is a 404, an unknown range a 400.
 | `7d` | 15 m | 15 m |
 | `15d` | 1 h | 1 h |
 
-It is stateless: 12 Prometheus range queries per request, one per metric, run
+It is stateless: 17 Prometheus range queries per request, one per metric, run
 concurrently. Each is one of the card queries' own builders (`attributedPower`,
 `rate`, `buckets`, ...) evaluated over the config's full node set, so power is
 attributed exactly as on the cards, gated pair-host claims included. The card's

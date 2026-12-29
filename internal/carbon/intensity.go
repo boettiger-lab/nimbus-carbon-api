@@ -27,10 +27,10 @@ func GramsPerHour(powerWatts, intensityKgPerKWh float64) float64 {
 //
 //	mg/token = (W / 3.6e6 kWh/s) × intensity kg/kWh × 1e6 mg/kg / (tokens/s)
 //	         = W × intensity × (1e6 / 3.6e6) / tokensPerSec
-//	         = W × intensity × 0.2778 / tokensPerSec
+//	         = W × intensity / 3.6 / tokensPerSec
 func MgPerToken(powerWatts, intensityKgPerKWh, tokensPerSec float64) float64 {
 	if tokensPerSec <= 0 {
 		return 0
 	}
-	return powerWatts * intensityKgPerKWh * 0.2778 / tokensPerSec
+	return powerWatts * intensityKgPerKWh / 3.6 / tokensPerSec
 }

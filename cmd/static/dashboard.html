@@ -488,50 +488,58 @@ function stat(label, value, opts = {}) {
 }
 const unit = (v, u) => v === NA ? NA : `${v} <small>${u}</small>`;
 
-// A model's decode speed over the selected window, else over the longest
-// window in which it generated anything.
-function averageDecode(m) {
+// A figure's average over the selected window, else over the longest window
+// that has one.
+function averageOf(m, key) {
   const order = [win, ...(data.windows || []).map(w => w.name).reverse()];
-  const w = order.find(x => m.aggregates[x] && isNum(m.aggregates[x].decode_tokens_per_sec));
-  return w ? {value: m.aggregates[w].decode_tokens_per_sec, window: w} : null;
+  const w = order.find(x => m.aggregates[x] && isNum(m.aggregates[x][key]));
+  return w ? {value: m.aggregates[w][key], window: w} : null;
 }
-// The decode box, never blank for a model that has generated in retention:
-// the current reading when there is one, else the average, labelled as such.
-function decodeStat(m, current, title) {
-  if (isNum(current)) return stat('Decode', unit(num(current, 1), 'tok/s'), {title});
-  const avg = averageDecode(m);
+// A box that is never blank for a model with a record in retention: the
+// current reading when there is one, else the average, labelled as such.
+function statOrAverage(m, label, current, key, fmt, opts, avgTitle) {
+  if (isNum(current)) return stat(label, fmt(current), opts);
+  const avg = averageOf(m, key);
   return avg
-    ? stat('Decode avg', unit(num(avg.value, 1), 'tok/s'), {title: `Average output tokens per second while generating, last ${winLabel(avg.window)}`})
-    : stat('Decode', NA, {title});
+    ? stat(label + ' avg', fmt(avg.value), {...opts, title: `${avgTitle}, last ${winLabel(avg.window)}`})
+    : stat(label, NA, opts);
 }
+const toks = v => unit(num(v, 1), 'tok/s');
+// Per-token figures are tiny because most tokens are cached prompt, so they
+// are shown per 1,000 tokens (the API reports them per token).
+const per1K = (v, u) => isNum(v) ? unit(num(v * 1000, v * 1000 < 10 ? 2 : 1), u) : NA;
 
 function liveStats(m) {
   const l = m.live;
   return stat('Power', unit(num(l.power_watts, 1), 'W'), {carbon: true, title: 'GPU power, 5-minute mean, every GPU the model spans'})
-    + stat('CO₂', unit(num(l.co2_grams_per_hour, 1), 'g/h'), {carbon: true, title: 'At current draw and the CAMX grid intensity'})
-    + stat('CO₂ / token', isNum(l.co2_mg_per_token) ? unit(num(l.co2_mg_per_token, 3), 'mg') : NA, {carbon: true, title: 'Shown only above 5 tok/s'})
-    + perfStats(m, l.decode_tokens_per_sec, l.decode_tokens_per_sec_per_request, l.prompt_tokens_per_sec, l.spec_decode_accept_percent,
-        {decode: 'Output tokens per second while generating, all concurrent requests together (2 min)', prefill: 'Prompt tokens processed per second, cached tokens included (2 min)', spec: 'Draft tokens accepted by speculative decoding (15 min)'})
+    + statOrAverage(m, 'CO₂ / 1K tok', l.co2_mg_per_token, 'co2_mg_per_token_active', v => per1K(v, 'mg'),
+        {carbon: true, title: 'At current draw, per 1,000 prompt + generated tokens, cached tokens included'}, 'Average per 1,000 tokens while working')
     + stat('Run / wait', `${compact(l.requests_running)} / ${compact(l.requests_waiting)}`, {title: 'Peak requests running / waiting over the last 2 minutes'})
-    + stat('KV cache', pct(l.kv_cache_usage_percent), {title: 'Peak KV cache usage over the last 2 minutes'})
-    + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median (15 min)'});
+    + decodeStats(m, l.decode_tokens_per_sec, l.decode_tokens_per_sec_per_request, ' (2 min)')
+    + prefillStat(l.prompt_tokens_per_sec, 'Prompt tokens processed per second, cached tokens included (2 min)')
+    + specStat(l.spec_decode_accept_percent, ' (15 min)')
+    + stat('KV cache', pct(l.kv_cache_usage_percent), {title: 'Peak share of KV cache held by running requests over the last 2 minutes; 0% between requests'})
+    + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median (15 min; withheld below 20 requests)'});
 }
 function windowStats(m, a) {
   if (!a) return '';
   return stat('Energy', energy(a.energy_kwh), {carbon: true, title: `${num(a.serving_hours, 1)} h serving`})
     + stat('CO₂', grams(a.co2_grams), {carbon: true})
-    + stat('Energy / token', isNum(a.joules_per_token) ? unit(num(a.joules_per_token, 2), 'J') : NA, {carbon: true, title: 'All serving energy over prompt + generated tokens'})
-    + perfStats(m, a.decode_tokens_per_sec, a.decode_tokens_per_sec_per_request, a.prompt_tokens_per_sec_active, a.spec_decode_accept_percent,
-        {decode: 'Output tokens per second while generating, all concurrent requests together', prefill: 'Prompt tokens processed per second while working (above 5 tok/s), cached tokens included', spec: 'Draft tokens accepted by speculative decoding'});
+    + stat('CO₂ / 1K tok', per1K(a.co2_mg_per_token, 'mg'), {carbon: true, title: 'All serving CO₂, idle time included, per 1,000 prompt + generated tokens, cached tokens included'
+        + (isNum(a.co2_mg_per_token_active) ? `; ${num(a.co2_mg_per_token_active * 1000, 2)} mg counting only working time` : '')})
+    + decodeStats(m, a.decode_tokens_per_sec, a.decode_tokens_per_sec_per_request, '')
+    + prefillStat(a.prompt_tokens_per_sec_active, 'Prompt tokens processed per second while working (above 5 tok/s), cached tokens included');
 }
-// Performance boxes shared by the live and window rows: decode speed, prefill
-// (prompt tokens/s) and speculative-decoding acceptance.
-function perfStats(m, decode, perReq, prefill, spec, titles) {
-  return decodeStat(m, decode, titles.decode)
-    + (isNum(perReq) ? stat('Per request', unit(num(perReq, 1), 'tok/s'), {title: 'Decode speed one request sees; lower than Decode when requests overlap'}) : '')
-    + stat('Prefill', isNum(prefill) ? unit(compact(prefill), 'tok/s') : NA, {title: titles.prefill})
-    + stat('Spec accept', pct(spec), {title: titles.spec});
+// Performance boxes shared by the live and window rows. Decode is the engine's
+// speed; Per request is what one request sees.
+function decodeStats(m, engine, perReq, over) {
+  return statOrAverage(m, 'Decode', engine, 'decode_tokens_per_sec', toks,
+      {title: `Output tokens per second while generating, all concurrent requests together${over}`}, 'Average output tokens per second while generating')
+    + statOrAverage(m, 'Per request', perReq, 'decode_tokens_per_sec_per_request', toks,
+      {title: `Decode speed one request sees; lower than Decode when requests overlap${over}`}, 'Average decode speed one request sees');
 }
+const prefillStat = (v, title) => stat('Prefill', isNum(v) ? unit(compact(v), 'tok/s') : NA, {title});
+const specStat = (v, over) => stat('Spec accept', pct(v), {title: `Draft tokens accepted by speculative decoding${over}`});
 
 const STATE_LABEL = ['not serving', 'serving, idle', 'generating'];
 function strip(m, w) {
@@ -677,15 +685,15 @@ function renderSheetHead() {
       ${stat('Prompt', unit(num(l.prompt_tokens_per_sec, 1), 'tok/s'))}
       ${stat('GPU util', pct(l.gpu_util_percent), {title: 'Mean over every GPU the model spans (5 min)'})}
       ${stat('Requests', unit(num(l.requests_per_hour, 1), '/h'), {title: 'Completed requests per hour (15 min)'})}
-      ${stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token (15 min; withheld below 20 requests)'})}
       ${stat('E2E p50 / p95', isNum(l.e2e_p50_seconds) ? `${secs(l.e2e_p50_seconds)} / ${secs(l.e2e_p95_seconds)}` : NA)}
       ${stat('Prefix-cache hits', pct(l.prefix_cache_hit_percent))}
-      ${stat('Spec-decode accept', pct(l.spec_decode_accept_percent))}
+      ${stat('CO₂', unit(num(l.co2_grams_per_hour, 1), 'g/h'), {carbon: true, title: 'At current draw and the CAMX grid intensity'})}
     </div>` : ''}
     ${a ? `<div class="stats-head"><span>Last ${winLabel(pick.window)}${pick.fallback ? ` (no data in ${winLabel(win)})` : ''}</span><span>${pct(a.uptime_percent)} uptime · ${num(a.serving_hours, 1)} h serving</span></div>
     <div class="stats">${windowStats(m, a)}
       ${stat('Mean power', unit(num(a.power_watts, 1), 'W'), {carbon: true, title: a.active_hours > 0 ? `${num(a.active_power_watts, 0)} W while working` : ''})}
-      ${stat('CO₂ / token', isNum(a.co2_mg_per_token) ? unit(num(a.co2_mg_per_token, 3), 'mg') : NA, {carbon: true, title: isNum(a.co2_mg_per_token_active) ? `${num(a.co2_mg_per_token_active, 4)} mg counting only working time` : ''})}
+      ${stat('Energy / 1K tok', per1K(a.joules_per_token, 'J'), {carbon: true, title: 'All serving energy per 1,000 prompt + generated tokens'})}
+      ${specStat(a.spec_decode_accept_percent, '')}
       ${stat('Tokens in / out', `${compact(a.prompt_tokens)} / ${compact(a.generation_tokens)}`)}
       ${stat('Requests', compact(a.requests), {title: isNum(a.mean_prompt_tokens) ? `Mean ${compact(a.mean_prompt_tokens)} → ${compact(a.mean_generation_tokens)} tokens per request` : ''})}
       ${stat('E2E p50 / p95', isNum(a.e2e_p50_seconds) ? `${secs(a.e2e_p50_seconds)} / ${secs(a.e2e_p95_seconds)}` : NA)}
@@ -713,7 +721,7 @@ const CHARTS = [
   {key: 'co2_grams_per_hour', title: 'CO₂', unit: 'g/h', d: 2},
   {key: 'generation_tokens_per_sec', title: 'Generation', unit: 'tok/s', d: 1, note: 'all requests over wall-clock time; engine and per request while decoding'},
   {key: 'prompt_tokens_per_sec', title: 'Prompt', unit: 'tok/s', d: 1, note: 'computed or read from the prefix cache'},
-  {key: 'joules_per_token', title: 'Energy per token', unit: 'J', d: 2, note: 'above 5 tok/s'},
+  {key: 'joules_per_token', title: 'Energy per token', unit: 'J', d: 4, note: 'above 5 tok/s'},
   {key: 'requests', title: 'Requests', unit: '', d: 1, note: 'mean concurrency'},
   {key: 'kv_cache_percent', title: 'KV cache', unit: '%', d: 1, max: 100},
   {key: 'spec_decode_accept_percent', title: 'Spec-decode acceptance', unit: '%', d: 1, max: 100},
