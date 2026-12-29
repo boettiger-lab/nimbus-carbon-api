@@ -203,7 +203,7 @@ docker push ghcr.io/boettiger-lab/nimbus-carbon-api:latest
   "metrics": {
     "power_watts":                [{"label": "GPU power", "points": [[1795289640, 84.1], ...]}],
     "co2_grams_per_hour":         [{"label": "CO₂", "points": [...]}],
-    "generation_tokens_per_sec":  [{"label": "All requests", ...}, {"label": "Per request", ...}],
+    "generation_tokens_per_sec":  [{"label": "All requests", ...}, {"label": "Engine", ...}, {"label": "Per request", ...}],
     "prompt_tokens_per_sec":      [{"label": "Computed", ...}, {"label": "Prefix cache", ...}],
     "joules_per_token":           [{"label": "J/token", ...}],
     "requests":                   [{"label": "Running", ...}, {"label": "Waiting", ...}],

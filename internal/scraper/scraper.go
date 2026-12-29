@@ -35,21 +35,24 @@ type Live struct {
 	CO2MgPerToken          *float64 `json:"co2_mg_per_token,omitempty"` // only while > 5 tok/s
 	PromptTokensPerSec     float64  `json:"prompt_tokens_per_sec"`
 	GenerationTokensPerSec float64  `json:"generation_tokens_per_sec"`
-	// DecodeTokensPerSec is generation speed WHILE generating:
-	// rate(generation_tokens) / rate(inter_token_latency_sum). Not diluted by
-	// idle gaps, and MTP-correct (see methodology).
+	// DecodeTokensPerSec is the engine's generation speed WHILE generating,
+	// every concurrent request's tokens counted (see setDecode). Not diluted
+	// by idle gaps, and MTP-correct (see methodology).
 	DecodeTokensPerSec *float64 `json:"decode_tokens_per_sec,omitempty"`
-	RequestsRunning    float64  `json:"requests_running"`
-	RequestsWaiting    float64  `json:"requests_waiting"`
-	KVCachePercent     *float64 `json:"kv_cache_usage_percent,omitempty"`
-	GPUUtilPercent     *float64 `json:"gpu_util_percent,omitempty"`
-	RequestsPerHour    float64  `json:"requests_per_hour"`
-	TTFTP50Seconds     *float64 `json:"ttft_p50_seconds,omitempty"`
-	E2EP50Seconds      *float64 `json:"e2e_p50_seconds,omitempty"`
-	E2EP95Seconds      *float64 `json:"e2e_p95_seconds,omitempty"`
-	QueueP50Seconds    *float64 `json:"queue_p50_seconds,omitempty"`
-	PrefixHitPercent   *float64 `json:"prefix_cache_hit_percent,omitempty"`
-	SpecAcceptPercent  *float64 `json:"spec_decode_accept_percent,omitempty"`
+	// DecodePerRequest is the speed one request sees; absent for engines that
+	// time only themselves (Basalt).
+	DecodePerRequest  *float64 `json:"decode_tokens_per_sec_per_request,omitempty"`
+	RequestsRunning   float64  `json:"requests_running"`
+	RequestsWaiting   float64  `json:"requests_waiting"`
+	KVCachePercent    *float64 `json:"kv_cache_usage_percent,omitempty"`
+	GPUUtilPercent    *float64 `json:"gpu_util_percent,omitempty"`
+	RequestsPerHour   float64  `json:"requests_per_hour"`
+	TTFTP50Seconds    *float64 `json:"ttft_p50_seconds,omitempty"`
+	E2EP50Seconds     *float64 `json:"e2e_p50_seconds,omitempty"`
+	E2EP95Seconds     *float64 `json:"e2e_p95_seconds,omitempty"`
+	QueueP50Seconds   *float64 `json:"queue_p50_seconds,omitempty"`
+	PrefixHitPercent  *float64 `json:"prefix_cache_hit_percent,omitempty"`
+	SpecAcceptPercent *float64 `json:"spec_decode_accept_percent,omitempty"`
 }
 
 // Aggregate is a model's record over one window, clipped to Prometheus
@@ -77,7 +80,8 @@ type Aggregate struct {
 	CO2MgPerTokenActive *float64 `json:"co2_mg_per_token_active,omitempty"`
 	JoulesPerToken      *float64 `json:"joules_per_token,omitempty"`
 
-	DecodeTokensPerSec *float64 `json:"decode_tokens_per_sec,omitempty"`
+	DecodeTokensPerSec *float64 `json:"decode_tokens_per_sec,omitempty"`             // engine, as in Live
+	DecodePerRequest   *float64 `json:"decode_tokens_per_sec_per_request,omitempty"` // as in Live
 	// Throughput while active, the frontier comparison's input.
 	PromptTokensPerSecActive *float64 `json:"prompt_tokens_per_sec_active,omitempty"`
 	GenTokensPerSecActive    *float64 `json:"generation_tokens_per_sec_active,omitempty"`
@@ -414,6 +418,21 @@ func setRatio(rc map[string]map[string]float64, name, num, den string, scale flo
 	rc[name] = out
 }
 
+// setDecode writes each card's decode speeds: "decode", the engine's, and
+// "decode_req", what one request sees. A card with no concurrency sample (a
+// request too short to be caught running) is taken as one request at a time.
+func setDecode(rc map[string]map[string]float64) {
+	setRatio(rc, "decode", "gen", "itl", 1)
+	rc["decode_req"] = map[string]float64{}
+	for k, v := range rc["decode"] {
+		if rc["enginetimed"][k] > 0 {
+			continue
+		}
+		rc["decode_req"][k] = v
+		rc["decode"][k] = v * math.Max(1, rc["conc"][k])
+	}
+}
+
 // latencyHistograms are the vLLM histograms whose percentiles a card shows.
 var latencyHistograms = map[string]string{
 	"ttft":  "vllm:time_to_first_token_seconds",
@@ -583,6 +602,8 @@ func (s *Scraper) liveQueries() map[string]string {
 		"lookups":      c.rate("vllm:prefix_cache_queries_total", "15m"),
 		"accepted":     c.rate("vllm:spec_decode_num_accepted_tokens_total", "15m"),
 		"drafted":      c.rate("vllm:spec_decode_num_draft_tokens_total", "15m"),
+		"conc":         c.concurrency("2m", "10s"),
+		"enginetimed":  c.engineTimed("15m"),
 		"lastseen":     fmt.Sprintf(`max by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()),
 	}
 }
@@ -591,7 +612,7 @@ func (s *Scraper) liveQueries() map[string]string {
 // serving members. Normally one member serves at a time and these never
 // matter; if two serve at once, their rates and power add, the fuller KV
 // cache is shown, and GPU utilisation is averaged.
-var liveKinds = map[string]merge{"kv": maxOf, "kv_peak": maxOf, "util": meanOf, "lastseen": maxOf}
+var liveKinds = map[string]merge{"kv": maxOf, "kv_peak": maxOf, "util": meanOf, "lastseen": maxOf, "conc": maxOf, "enginetimed": maxOf}
 
 func (s *Scraper) refreshLive() {
 	r := s.batch(s.liveQueries())
@@ -604,7 +625,7 @@ func (s *Scraper) refreshLive() {
 		ids[id] = true
 	}
 	rc := s.toCards(r, ids, liveKinds)
-	setRatio(rc, "decode", "gen", "itl", 1)
+	setDecode(rc)
 	setRatio(rc, "prefix", "hits", "lookups", 100)
 	setRatio(rc, "accept", "accepted", "drafted", 100)
 	setPercentiles(rc, s.histCards(h, ids))
@@ -665,6 +686,7 @@ func buildLive(r map[string]map[string]float64, id string, intensity float64) *L
 	}
 	if d, ok := r["decode"][id]; ok && d > 0 {
 		l.DecodeTokensPerSec = ptr(r["decode"], id, 1)
+		l.DecodePerRequest = ptr(r["decode_req"], id, 1)
 	}
 	if tok := prompt + gen; tok > 5 && power > 0 {
 		v := round(carbon.MgPerToken(power, intensity, tok), 4)
@@ -678,21 +700,23 @@ func buildLive(r map[string]map[string]float64, id string, intensity float64) *L
 func (s *Scraper) aggregateQueries(w string) map[string]string {
 	c := s.cfg
 	return map[string]string{
-		"serving_s":  overTime("count_over_time", c.presence(), w) + " * 60",
-		"active_s":   overTime("count_over_time", c.active(), w) + " * 60",
-		"energy_j":   overTime("sum_over_time", c.attributedPower("", c.presence()), w) + " * 60",
-		"active_j":   overTime("sum_over_time", c.attributedPower("", c.active()), w) + " * 60",
-		"peak":       overTime("max_over_time", c.vllm(`vllm:num_requests_running{%s}`), w),
-		"prompt":     c.increase("vllm:prompt_tokens_total", w),
-		"gen":        c.increase("vllm:generation_tokens_total", w),
-		"requests":   c.increase("vllm:request_success_total", w),
-		"itl":        c.increase("vllm:inter_token_latency_seconds_sum", w),
-		"hits":       c.increase("vllm:prefix_cache_hits_total", w),
-		"lookups":    c.increase("vllm:prefix_cache_queries_total", w),
-		"accepted":   c.increase("vllm:spec_decode_num_accepted_tokens_total", w),
-		"drafted":    c.increase("vllm:spec_decode_num_draft_tokens_total", w),
-		"first_seen": overTime("min_over_time", fmt.Sprintf(`min by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()), w),
-		"last_seen":  overTime("max_over_time", fmt.Sprintf(`max by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()), w),
+		"serving_s":   overTime("count_over_time", c.presence(), w) + " * 60",
+		"active_s":    overTime("count_over_time", c.active(), w) + " * 60",
+		"energy_j":    overTime("sum_over_time", c.attributedPower("", c.presence()), w) + " * 60",
+		"active_j":    overTime("sum_over_time", c.attributedPower("", c.active()), w) + " * 60",
+		"peak":        overTime("max_over_time", c.vllm(`vllm:num_requests_running{%s}`), w),
+		"prompt":      c.increase("vllm:prompt_tokens_total", w),
+		"gen":         c.increase("vllm:generation_tokens_total", w),
+		"requests":    c.increase("vllm:request_success_total", w),
+		"itl":         c.increase("vllm:inter_token_latency_seconds_sum", w),
+		"hits":        c.increase("vllm:prefix_cache_hits_total", w),
+		"lookups":     c.increase("vllm:prefix_cache_queries_total", w),
+		"accepted":    c.increase("vllm:spec_decode_num_accepted_tokens_total", w),
+		"drafted":     c.increase("vllm:spec_decode_num_draft_tokens_total", w),
+		"conc":        c.concurrency(w, concurrencySampling(w)),
+		"enginetimed": c.engineTimed(w),
+		"first_seen":  overTime("min_over_time", fmt.Sprintf(`min by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()), w),
+		"last_seen":   overTime("max_over_time", fmt.Sprintf(`max by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()), w),
 	}
 }
 
@@ -700,7 +724,7 @@ func (s *Scraper) aggregateQueries(w string) map[string]string {
 // members. Everything else (serving/active seconds, energy, tokens, requests
 // and the ratio parts) is summed, and buildAggregate recomputes every mean
 // and ratio from the sums. Peak concurrency is the larger member's peak.
-var aggKinds = map[string]merge{"peak": maxOf, "first_seen": minOf, "last_seen": maxOf}
+var aggKinds = map[string]merge{"peak": maxOf, "first_seen": minOf, "last_seen": maxOf, "conc": maxOf, "enginetimed": maxOf}
 
 // retentionStart is the oldest sample Prometheus still holds, so a window
 // longer than retention reports its true coverage instead of a fake uptime.
@@ -740,6 +764,7 @@ func buildAggregate(w string, covered time.Duration, r map[string]map[string]flo
 		Requests:           math.Round(requests),
 		PeakConcurrent:     r["peak"][id],
 		DecodeTokensPerSec: ptr(r["decode"], id, 1),
+		DecodePerRequest:   ptr(r["decode_req"], id, 1),
 		TTFTP50Seconds:     quantilesIf(requests, ptr(r["ttft50"], id, 3)),
 		TTFTP95Seconds:     quantilesIf(requests, ptr(r["ttft95"], id, 3)),
 		E2EP50Seconds:      quantilesIf(requests, ptr(r["e2e50"], id, 2)),
@@ -804,7 +829,7 @@ func (s *Scraper) refreshAggregates() {
 			}
 		}
 		rc := s.toCards(r, ids, aggKinds)
-		setRatio(rc, "decode", "gen", "itl", 1)
+		setDecode(rc)
 		setRatio(rc, "prefix", "hits", "lookups", 100)
 		setRatio(rc, "accept", "accepted", "drafted", 100)
 		setPercentiles(rc, s.histCards(h, ids))

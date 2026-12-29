@@ -510,8 +510,8 @@ function liveStats(m) {
   return stat('Power', unit(num(l.power_watts, 1), 'W'), {carbon: true, title: 'GPU power, 5-minute mean, every GPU the model spans'})
     + stat('CO₂', unit(num(l.co2_grams_per_hour, 1), 'g/h'), {carbon: true, title: 'At current draw and the CAMX grid intensity'})
     + stat('CO₂ / token', isNum(l.co2_mg_per_token) ? unit(num(l.co2_mg_per_token, 3), 'mg') : NA, {carbon: true, title: 'Shown only above 5 tok/s'})
-    + perfStats(m, l.decode_tokens_per_sec, l.prompt_tokens_per_sec, l.spec_decode_accept_percent,
-        {decode: 'Output tokens per second while generating (2 min)', prefill: 'Prompt tokens processed per second, cached tokens included (2 min)', spec: 'Draft tokens accepted by speculative decoding (15 min)'})
+    + perfStats(m, l.decode_tokens_per_sec, l.decode_tokens_per_sec_per_request, l.prompt_tokens_per_sec, l.spec_decode_accept_percent,
+        {decode: 'Output tokens per second while generating, all concurrent requests together (2 min)', prefill: 'Prompt tokens processed per second, cached tokens included (2 min)', spec: 'Draft tokens accepted by speculative decoding (15 min)'})
     + stat('Run / wait', `${compact(l.requests_running)} / ${compact(l.requests_waiting)}`, {title: 'Peak requests running / waiting over the last 2 minutes'})
     + stat('KV cache', pct(l.kv_cache_usage_percent), {title: 'Peak KV cache usage over the last 2 minutes'})
     + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median (15 min)'});
@@ -521,13 +521,14 @@ function windowStats(m, a) {
   return stat('Energy', energy(a.energy_kwh), {carbon: true, title: `${num(a.serving_hours, 1)} h serving`})
     + stat('CO₂', grams(a.co2_grams), {carbon: true})
     + stat('Energy / token', isNum(a.joules_per_token) ? unit(num(a.joules_per_token, 2), 'J') : NA, {carbon: true, title: 'All serving energy over prompt + generated tokens'})
-    + perfStats(m, a.decode_tokens_per_sec, a.prompt_tokens_per_sec_active, a.spec_decode_accept_percent,
-        {decode: 'Output tokens per second while generating', prefill: 'Prompt tokens processed per second while working (above 5 tok/s), cached tokens included', spec: 'Draft tokens accepted by speculative decoding'});
+    + perfStats(m, a.decode_tokens_per_sec, a.decode_tokens_per_sec_per_request, a.prompt_tokens_per_sec_active, a.spec_decode_accept_percent,
+        {decode: 'Output tokens per second while generating, all concurrent requests together', prefill: 'Prompt tokens processed per second while working (above 5 tok/s), cached tokens included', spec: 'Draft tokens accepted by speculative decoding'});
 }
 // Performance boxes shared by the live and window rows: decode speed, prefill
 // (prompt tokens/s) and speculative-decoding acceptance.
-function perfStats(m, decode, prefill, spec, titles) {
+function perfStats(m, decode, perReq, prefill, spec, titles) {
   return decodeStat(m, decode, titles.decode)
+    + (isNum(perReq) ? stat('Per request', unit(num(perReq, 1), 'tok/s'), {title: 'Decode speed one request sees; lower than Decode when requests overlap'}) : '')
     + stat('Prefill', isNum(prefill) ? unit(compact(prefill), 'tok/s') : NA, {title: titles.prefill})
     + stat('Spec accept', pct(spec), {title: titles.spec});
 }
@@ -710,7 +711,7 @@ function firstSeen(m) {
 const CHARTS = [
   {key: 'power_watts', title: 'GPU power', unit: 'W', d: 1},
   {key: 'co2_grams_per_hour', title: 'CO₂', unit: 'g/h', d: 2},
-  {key: 'generation_tokens_per_sec', title: 'Generation', unit: 'tok/s', d: 1, note: 'all requests over wall-clock time; per request while decoding'},
+  {key: 'generation_tokens_per_sec', title: 'Generation', unit: 'tok/s', d: 1, note: 'all requests over wall-clock time; engine and per request while decoding'},
   {key: 'prompt_tokens_per_sec', title: 'Prompt', unit: 'tok/s', d: 1, note: 'computed or read from the prefix cache'},
   {key: 'joules_per_token', title: 'Energy per token', unit: 'J', d: 2, note: 'above 5 tok/s'},
   {key: 'requests', title: 'Requests', unit: '', d: 1, note: 'mean concurrency'},

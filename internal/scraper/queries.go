@@ -161,6 +161,25 @@ func (c Config) increase(counter, w string) string {
 	return c.vllm(fmt.Sprintf(`increase(%s{%%s}[%s])`, counter, w))
 }
 
+// concurrency is the mean number of requests running over w, counting only the
+// moments when at least one was. step is the sampling resolution.
+//
+// Engine decode speed is tokens over the time the ENGINE spent decoding, but
+// vLLM and TensorFold only add up each request's own decode time, which counts
+// a second twice when two requests share it. Dividing that sum by this mean
+// estimates the engine's time (Little's law), so tokens/request-seconds times
+// it is the engine's speed.
+func (c Config) concurrency(w, step string) string {
+	return fmt.Sprintf(`avg_over_time((%s > 0)[%s:%s])`, c.vllm(`vllm:num_requests_running{%s}`), w, step)
+}
+
+// engineTimed marks models whose decode seconds are already the engine's own:
+// Basalt's recording rules feed its busy time in as inter-token latency.
+func (c Config) engineTimed(w string) string {
+	return fmt.Sprintf(`count by (%s) (last_over_time(basalt_engine_decode_busy_seconds_total{%s}[%s]))`,
+		modelLabels, c.vllmSelector(), w)
+}
+
 // overTime evaluates fn(expr) over window w at a 1-minute resolution.
 func overTime(fn, expr, w string) string {
 	return fmt.Sprintf(`%s((%s)[%s:1m])`, fn, expr, w)
