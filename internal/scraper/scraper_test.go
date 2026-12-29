@@ -440,3 +440,23 @@ func TestOnlineOrderIsFixed(t *testing.T) {
 		}
 	}
 }
+
+// TestEngineDecodeCountsConcurrentRequests: two overlapping requests at 45
+// tok/s each are 90 tok/s of engine output; an engine that already times
+// itself is not multiplied, nor is one with no concurrency sample.
+func TestEngineDecodeCountsConcurrentRequests(t *testing.T) {
+	rc := map[string]map[string]float64{
+		"gen":         {"tf": 90, "basalt": 200, "short": 60},
+		"itl":         {"tf": 2, "basalt": 1, "short": 1},
+		"conc":        {"tf": 2, "basalt": 2},
+		"enginetimed": {"basalt": 1},
+	}
+	setDecode(rc)
+	approx(t, "tf engine", rc["decode"]["tf"], 90)
+	approx(t, "tf per request", rc["decode_req"]["tf"], 45)
+	approx(t, "basalt engine", rc["decode"]["basalt"], 200)
+	if _, ok := rc["decode_req"]["basalt"]; ok {
+		t.Error("basalt has a per-request figure; its seconds are the engine's")
+	}
+	approx(t, "short engine", rc["decode"]["short"], 60)
+}

@@ -77,19 +77,21 @@ type ModelSeries struct {
 // name. Each returns every model's series; the caller keeps the card's.
 func (c Config) seriesQueries(w string) map[string]string {
 	return map[string]string{
-		"power":    c.attributedPower(w, c.presence()),
-		"gen":      c.rate("vllm:generation_tokens_total", w),
-		"prompt":   c.rate("vllm:prompt_tokens_total", w),
-		"itl":      c.rate("vllm:inter_token_latency_seconds_sum", w),
-		"running":  c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_running{%%s}[%s])`, w)),
-		"waiting":  c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_waiting{%%s}[%s])`, w)),
-		"kv":       fmt.Sprintf(`avg by (%s) (avg_over_time(vllm:kv_cache_usage_perc{%s}[%s])) * 100`, modelLabels, c.vllmSelector(), w),
-		"accepted": c.rate("vllm:spec_decode_num_accepted_tokens_total", w),
-		"drafted":  c.rate("vllm:spec_decode_num_draft_tokens_total", w),
-		"hits":     c.rate("vllm:prefix_cache_hits_total", w),
-		"lookups":  c.rate("vllm:prefix_cache_queries_total", w),
-		"e2e":      c.buckets(latencyHistograms["e2e"], w),
-		"ttft":     c.buckets(latencyHistograms["ttft"], w),
+		"power":       c.attributedPower(w, c.presence()),
+		"gen":         c.rate("vllm:generation_tokens_total", w),
+		"prompt":      c.rate("vllm:prompt_tokens_total", w),
+		"itl":         c.rate("vllm:inter_token_latency_seconds_sum", w),
+		"conc":        c.concurrency(w, concurrencySampling(w)),
+		"enginetimed": c.engineTimed(w),
+		"running":     c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_running{%%s}[%s])`, w)),
+		"waiting":     c.vllm(fmt.Sprintf(`avg_over_time(vllm:num_requests_waiting{%%s}[%s])`, w)),
+		"kv":          fmt.Sprintf(`avg by (%s) (avg_over_time(vllm:kv_cache_usage_perc{%s}[%s])) * 100`, modelLabels, c.vllmSelector(), w),
+		"accepted":    c.rate("vllm:spec_decode_num_accepted_tokens_total", w),
+		"drafted":     c.rate("vllm:spec_decode_num_draft_tokens_total", w),
+		"hits":        c.rate("vllm:prefix_cache_hits_total", w),
+		"lookups":     c.rate("vllm:prefix_cache_queries_total", w),
+		"e2e":         c.buckets(latencyHistograms["e2e"], w),
+		"ttft":        c.buckets(latencyHistograms["ttft"], w),
 	}
 }
 
@@ -97,7 +99,30 @@ func (c Config) seriesQueries(w string) map[string]string {
 var seriesHistograms = map[string]bool{"e2e": true, "ttft": true}
 
 // seriesKinds are the plain series that do not add across members.
-var seriesKinds = map[string]merge{"kv": maxOf}
+var seriesKinds = map[string]merge{"kv": maxOf, "conc": maxOf, "enginetimed": maxOf}
+
+// concurrencySampling is the concurrency sampling step: every scrape up
+// to a day, coarser over a week or more, which holds plenty of samples.
+func concurrencySampling(w string) string {
+	if w == "2m" || w == "5m" || w == "24h" {
+		return "10s"
+	}
+	return "1m"
+}
+
+// decodeSeries is setDecode at every timestamp: the engine's speed and, where
+// the engine does not time only itself, the speed one request sees.
+func decodeSeries(plain map[string]map[int64]float64) (engine, perRequest map[int64]float64) {
+	engine, perRequest = ratio(plain["gen"], plain["itl"], 1), map[int64]float64{}
+	for t, v := range engine {
+		if plain["enginetimed"][t] > 0 {
+			continue
+		}
+		perRequest[t] = v
+		engine[t] = v * math.Max(1, plain["conc"][t])
+	}
+	return engine, perRequest
+}
 
 // members returns the "model@node" ids that make up the card with this id:
 // every member serving now or in any aggregation window.
@@ -183,6 +208,7 @@ func (s *Scraper) ModelTimeSeries(id, rangeName string) (*ModelSeries, error) {
 		}
 	}
 
+	engine, perRequest := decodeSeries(plain)
 	out := &ModelSeries{
 		ID:          id,
 		Range:       rng.Name,
@@ -199,8 +225,10 @@ func (s *Scraper) ModelTimeSeries(id, rangeName string) (*ModelSeries, error) {
 			"generation_tokens_per_sec": {
 				// Every request's tokens over wall-clock time, idle included.
 				series("All requests", plain["gen"], 2),
-				// Speed while decoding, per request: the live card's decode figure.
-				series("Per request", ratio(plain["gen"], plain["itl"], 1), 2),
+				// Speed while decoding: the card's decode figure, all concurrent
+				// requests together, then what one request sees.
+				series("Engine", engine, 2),
+				series("Per request", perRequest, 2),
 			},
 			"prompt_tokens_per_sec": {
 				series("Computed", subSeries(plain["prompt"], plain["hits"]), 2),

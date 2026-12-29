@@ -213,8 +213,16 @@ tokens         = increase(vllm:prompt_tokens_total[W]) + increase(vllm:generatio
 mean power     = energy_J / serving_s
 CO₂/token      = energy_J / 3.6e6 × intensity / tokens          (all-in)
 CO₂/token work = energy_J_while_&gt;5_tok/s / 3.6e6 × intensity / tokens   (marginal)
-decode tok/s   = increase(generation_tokens) / increase(inter_token_latency_seconds_sum)
+per request    = increase(generation_tokens) / increase(inter_token_latency_seconds_sum)
+decode tok/s   = per request × mean(requests running, while any is)     (the engine)
 uptime         = serving_s / (window, clipped to retention)</code></pre>
+<p>
+  <strong>Decode</strong> is the engine's speed: every concurrent request's tokens over the
+  time spent generating. vLLM and TensorFold only add up each request's own decode time,
+  so that time is divided by the mean number of requests running, which makes the engine
+  figure an estimate. Basalt times its engine directly, so its figure is used as is and
+  no per-request speed is shown.
+</p>
 <p>
   <strong>All-in CO₂/token</strong> counts every joule the model burned while loaded,
   idle hosting included — what the model actually cost. <strong>Working</strong>
