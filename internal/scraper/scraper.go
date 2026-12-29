@@ -39,8 +39,8 @@ type Live struct {
 	// every concurrent request's tokens counted (see setDecode). Not diluted
 	// by idle gaps, and MTP-correct (see methodology).
 	DecodeTokensPerSec *float64 `json:"decode_tokens_per_sec,omitempty"`
-	// DecodePerRequest is the speed one request sees; absent for engines that
-	// time only themselves (Basalt).
+	// DecodePerRequest is the speed one request sees; absent until a
+	// request has finished in the window.
 	DecodePerRequest  *float64 `json:"decode_tokens_per_sec_per_request,omitempty"`
 	RequestsRunning   float64  `json:"requests_running"`
 	RequestsWaiting   float64  `json:"requests_waiting"`
@@ -421,11 +421,16 @@ func setRatio(rc map[string]map[string]float64, name, num, den string, scale flo
 // setDecode writes each card's decode speeds: "decode", the engine's, and
 // "decode_req", what one request sees. A card with no concurrency sample (a
 // request too short to be caught running) is taken as one request at a time.
+// An engine that times itself has its per-request counters read separately;
+// they move only when a request finishes, so the figure can be absent.
 func setDecode(rc map[string]map[string]float64) {
 	setRatio(rc, "decode", "gen", "itl", 1)
 	rc["decode_req"] = map[string]float64{}
 	for k, v := range rc["decode"] {
 		if rc["enginetimed"][k] > 0 {
+			if s := rc["req_s"][k]; s > 0 && rc["req_tok"][k] > 0 {
+				rc["decode_req"][k] = rc["req_tok"][k] / s
+			}
 			continue
 		}
 		rc["decode_req"][k] = v
@@ -604,6 +609,8 @@ func (s *Scraper) liveQueries() map[string]string {
 		"drafted":      c.rate("vllm:spec_decode_num_draft_tokens_total", "15m"),
 		"conc":         c.concurrency("2m", "10s"),
 		"enginetimed":  c.engineTimed("15m"),
+		"req_tok":      c.rate(basaltRequestTokens, "2m"),
+		"req_s":        c.rate(basaltRequestSeconds, "2m"),
 		"lastseen":     fmt.Sprintf(`max by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()),
 	}
 }
@@ -689,7 +696,7 @@ func buildLive(r map[string]map[string]float64, id string, intensity float64) *L
 		l.DecodePerRequest = ptr(r["decode_req"], id, 1)
 	}
 	if tok := prompt + gen; tok > 5 && power > 0 {
-		v := round(carbon.MgPerToken(power, intensity, tok), 4)
+		v := round(carbon.MgPerToken(power, intensity, tok), 7)
 		l.CO2MgPerToken = &v
 	}
 	return l
@@ -715,6 +722,8 @@ func (s *Scraper) aggregateQueries(w string) map[string]string {
 		"drafted":     c.increase("vllm:spec_decode_num_draft_tokens_total", w),
 		"conc":        c.concurrency(w, concurrencySampling(w)),
 		"enginetimed": c.engineTimed(w),
+		"req_tok":     c.increase(basaltRequestTokens, w),
+		"req_s":       c.increase(basaltRequestSeconds, w),
 		"first_seen":  overTime("min_over_time", fmt.Sprintf(`min by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()), w),
 		"last_seen":   overTime("max_over_time", fmt.Sprintf(`max by (%s) (timestamp(vllm:num_requests_running{%s}))`, modelLabels, c.vllmSelector()), w),
 	}
@@ -786,11 +795,11 @@ func buildAggregate(w string, covered time.Duration, r map[string]map[string]flo
 		a.PromptTokensPerSecActive, a.GenTokensPerSecActive = &p, &g
 	}
 	if tokens >= 1 && energyJ > 0 {
-		all := round(kwh*intensity*1e6/tokens, 4)
-		jpt := round(energyJ/tokens, 3)
+		all := round(kwh*intensity*1e6/tokens, 7)
+		jpt := round(energyJ/tokens, 6)
 		a.CO2MgPerToken, a.JoulesPerToken = &all, &jpt
 		if activeJ > 0 {
-			act := round(activeJ/3.6e6*intensity*1e6/tokens, 4)
+			act := round(activeJ/3.6e6*intensity*1e6/tokens, 7)
 			a.CO2MgPerTokenActive = &act
 		}
 	}

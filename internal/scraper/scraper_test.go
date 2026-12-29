@@ -443,20 +443,24 @@ func TestOnlineOrderIsFixed(t *testing.T) {
 
 // TestEngineDecodeCountsConcurrentRequests: two overlapping requests at 45
 // tok/s each are 90 tok/s of engine output; an engine that already times
-// itself is not multiplied, nor is one with no concurrency sample.
+// itself is not multiplied, nor is one with no concurrency sample. Its
+// per-request speed comes from its own per-request counters.
 func TestEngineDecodeCountsConcurrentRequests(t *testing.T) {
 	rc := map[string]map[string]float64{
-		"gen":         {"tf": 90, "basalt": 200, "short": 60},
-		"itl":         {"tf": 2, "basalt": 1, "short": 1},
+		"gen":         {"tf": 90, "basalt": 200, "short": 60, "unfinished": 150},
+		"itl":         {"tf": 2, "basalt": 1, "short": 1, "unfinished": 1},
 		"conc":        {"tf": 2, "basalt": 2},
-		"enginetimed": {"basalt": 1},
+		"enginetimed": {"basalt": 1, "unfinished": 1},
+		"req_tok":     {"basalt": 220, "unfinished": 0},
+		"req_s":       {"basalt": 2, "unfinished": 0},
 	}
 	setDecode(rc)
 	approx(t, "tf engine", rc["decode"]["tf"], 90)
 	approx(t, "tf per request", rc["decode_req"]["tf"], 45)
 	approx(t, "basalt engine", rc["decode"]["basalt"], 200)
-	if _, ok := rc["decode_req"]["basalt"]; ok {
-		t.Error("basalt has a per-request figure; its seconds are the engine's")
+	approx(t, "basalt per request", rc["decode_req"]["basalt"], 110)
+	if _, ok := rc["decode_req"]["unfinished"]; ok {
+		t.Error("per-request speed reported before any request finished")
 	}
 	approx(t, "short engine", rc["decode"]["short"], 60)
 }
