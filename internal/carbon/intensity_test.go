@@ -3,14 +3,14 @@ package carbon
 import "testing"
 
 func TestBerkeleyIntensity(t *testing.T) {
-	if BerkeleyIntensity != 0.198 {
-		t.Errorf("BerkeleyIntensity = %v, want 0.198", BerkeleyIntensity)
+	if BerkeleyIntensity != 0.1943 {
+		t.Errorf("BerkeleyIntensity = %v, want 0.1943", BerkeleyIntensity)
 	}
 }
 
 func TestGramsPerHour(t *testing.T) {
 	got := GramsPerHour(100, BerkeleyIntensity)
-	want := 19.8
+	want := 19.43
 	if got != want {
 		t.Errorf("GramsPerHour(100, %v) = %v, want %v", BerkeleyIntensity, got, want)
 	}

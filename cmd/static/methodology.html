@@ -242,13 +242,13 @@ uptime         = serving_s / (window, clipped to retention)</code></pre>
 <p>
   Every node is in one place: Berkeley, CA. Grid carbon intensity is therefore a
   fixed constant rather than a lookup table — the
-  <a href="https://www.epa.gov/egrid" target="_blank">EPA eGRID 2022</a> average for the
+  <a href="https://www.epa.gov/egrid" target="_blank">EPA eGRID2023</a> average for the
   CAMX subregion (California):
 </p>
 
 <table>
   <tr><th>Location</th><th>eGRID Subregion</th><th>Intensity (kg CO₂/kWh)</th></tr>
-  <tr><td>Berkeley, CA</td><td>CAMX</td><td>0.198</td></tr>
+  <tr><td>Berkeley, CA</td><td>CAMX</td><td>0.1943</td></tr>
 </table>
 
 <h2>Step 4 — Carbon Calculations</h2>
@@ -470,7 +470,7 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   The backend's timeseries endpoint queries the Prometheus range API at
   adaptive resolution (5-minute steps for 24 h, hourly for 7 d, 2-hourly for
   15 d) and returns <code>co2_grams_per_hour</code> at each step (computed
-  server-side as <code>attributed_power_watts × 0.198</code>, our fixed grid
+  server-side as <code>attributed_power_watts × 0.1943</code>, our fixed grid
   intensity — so only GPU time spent serving an LLM is counted). The dashboard then integrates that rate client-side using
   the rectangle rule, running-summed over the selected window:
 </p>
@@ -543,7 +543,7 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
     <td>Global data center energy (460 TWh 2022, &gt;1000 TWh by 2026); ChatGPT ≈ 10× Google search</td>
   </tr>
   <tr>
-    <td><a href="https://www.epa.gov/egrid" target="_blank">US EPA eGRID (2022).</a></td>
+    <td><a href="https://www.epa.gov/egrid" target="_blank">US EPA eGRID (2023).</a></td>
     <td>Regional grid carbon intensity values used in this dashboard</td>
   </tr>
   <tr>
@@ -604,7 +604,7 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   <tr><th>Reference</th><th>Conversion factor</th><th>Source</th></tr>
   <tr><td>Miles driven (gas car)</td><td>404 g CO₂/mile</td><td><a href="https://www.epa.gov/greenvehicles/greenhouse-gas-emissions-typical-passenger-vehicle" target="_blank">EPA, average passenger vehicle</a></td></tr>
   <tr><td>Smartphone charges</td><td>8.22 g CO₂/charge</td><td>Commonly cited estimate (a full charge is roughly 0.012 kWh)</td></tr>
-  <tr><td>Refrigerator runtime</td><td>~150 W average draw</td><td>Typical household refrigerator; converted to grams using our own 0.198 kg CO₂/kWh grid intensity, for a like-for-like "same grid, different appliance" comparison</td></tr>
+  <tr><td>Refrigerator runtime</td><td>~150 W average draw</td><td>Typical household refrigerator; converted to grams using our own 0.1943 kg CO₂/kWh grid intensity, for a like-for-like "same grid, different appliance" comparison</td></tr>
   <tr><td>Tree-months of absorption</td><td>~1.75 kg CO₂/month/tree</td><td>Common carbon-calculator estimate — the roughest of the four; real absorption varies significantly by species, age, and region</td></tr>
 </table>
 <div class="callout">

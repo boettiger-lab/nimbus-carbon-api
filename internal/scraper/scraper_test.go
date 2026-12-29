@@ -65,12 +65,12 @@ func TestLiveStatusAndCarbon(t *testing.T) {
 	if qw.Status != "idle" {
 		t.Errorf("qwen status = %s, want idle", qw.Status)
 	}
-	// 100 W at 0.198 kg/kWh = 19.8 g/h; over 100 tok/s = 0.055 mg/token.
-	approx(t, "co2 g/h", ds.Live.CO2GramsPerHour, 19.8)
+	// 100 W at 0.1943 kg/kWh = 19.43 g/h; over 100 tok/s = 0.05397 mg/token.
+	approx(t, "co2 g/h", ds.Live.CO2GramsPerHour, 19.43)
 	if ds.Live.CO2MgPerToken == nil {
 		t.Fatal("co2/token missing for an active model")
 	}
-	approx(t, "co2 mg/token", *ds.Live.CO2MgPerToken, 0.055)
+	approx(t, "co2 mg/token", *ds.Live.CO2MgPerToken, 0.1943/3.6)
 	if ds.Live.DecodeTokensPerSec == nil {
 		t.Fatal("decode speed missing")
 	}
@@ -131,7 +131,7 @@ func TestOfflineModelKeepsAggregates(t *testing.T) {
 }
 
 // TestBuildAggregateArithmetic pins the carbon arithmetic: 1 kWh over 2 h of
-// serving is 500 W mean and 198 g CO₂; over 36,000 tokens that is 5.5 mg and
+// serving is 500 W mean and 194.3 g CO₂; over 36,000 tokens that is 5.40 mg and
 // 100 J per token. Active energy is a quarter of it, so the marginal figure
 // is a quarter too.
 func TestBuildAggregateArithmetic(t *testing.T) {
@@ -145,33 +145,33 @@ func TestBuildAggregateArithmetic(t *testing.T) {
 		"gen":       {id: 6000},
 		"requests":  {id: 60},
 	}
-	a := buildAggregate("24h", 24*time.Hour, r, id, 0.198)
+	a := buildAggregate("24h", 24*time.Hour, r, id, 0.1943)
 	approx(t, "energy kWh", a.EnergyKWh, 1)
-	approx(t, "co2 g", a.CO2Grams, 198)
+	approx(t, "co2 g", a.CO2Grams, 194.3)
 	approx(t, "mean W", a.PowerWatts, 500)
 	approx(t, "active W", a.ActivePower, 500)
-	approx(t, "co2 mg/token", *a.CO2MgPerToken, 5.5)
-	approx(t, "co2 mg/token active", *a.CO2MgPerTokenActive, 1.375)
+	approx(t, "co2 mg/token", *a.CO2MgPerToken, 19.43/3.6)
+	approx(t, "co2 mg/token active", *a.CO2MgPerTokenActive, 19.43/3.6/4)
 	approx(t, "J/token", *a.JoulesPerToken, 100)
 	approx(t, "uptime %", a.UptimePercent, round(100*7200/86400.0, 1))
 	approx(t, "mean prompt", *a.MeanPromptTokens, 500)
 	approx(t, "mean gen", *a.MeanGenTokens, 100)
 
 	// Retention shorter than the window: uptime is over what Prometheus has.
-	short := buildAggregate("15d", 4*time.Hour, r, id, 0.198)
+	short := buildAggregate("15d", 4*time.Hour, r, id, 0.1943)
 	approx(t, "uptime % clipped", short.UptimePercent, 50)
 
 	// 60 requests clears the percentile floor; 5 does not.
 	r["e2e95"] = map[string]float64{id: 40}
-	if a := buildAggregate("24h", 24*time.Hour, r, id, 0.198); a.E2EP95Seconds == nil {
+	if a := buildAggregate("24h", 24*time.Hour, r, id, 0.1943); a.E2EP95Seconds == nil {
 		t.Error("p95 withheld despite 60 requests")
 	}
 	r["requests"] = map[string]float64{id: 5}
-	if a := buildAggregate("24h", 24*time.Hour, r, id, 0.198); a.E2EP95Seconds != nil {
+	if a := buildAggregate("24h", 24*time.Hour, r, id, 0.1943); a.E2EP95Seconds != nil {
 		t.Errorf("p95 of 5 requests should be withheld, got %v", *a.E2EP95Seconds)
 	}
 
-	if buildAggregate("24h", 24*time.Hour, map[string]map[string]float64{}, id, 0.198) != nil {
+	if buildAggregate("24h", 24*time.Hour, map[string]map[string]float64{}, id, 0.1943) != nil {
 		t.Error("a model that never served in the window should have no aggregate")
 	}
 }

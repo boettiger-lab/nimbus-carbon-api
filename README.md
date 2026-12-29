@@ -144,7 +144,7 @@ The legacy single-node environment variables (`NODE_NAME`, `NAMESPACE`,
    withheld below 20 requests), KV-cache and prefix-cache use, and
    speculative-decoding acceptance.
 4. **Grid carbon intensity** is a fixed constant for Berkeley, CA (CAMX
-   eGRID 2022 subregion, 0.198 kg CO2/kWh) — see `internal/carbon/intensity.go`.
+   eGRID2023 subregion, 0.1943 kg CO2/kWh) — see `internal/carbon/intensity.go`.
 5. **Everything is computed from Prometheus** — live state every 30 s,
    aggregates every 5 min — so the service holds no history and a restart
    loses nothing.
