@@ -488,28 +488,46 @@ function stat(label, value, opts = {}) {
 }
 const unit = (v, u) => v === NA ? NA : `${v} <small>${u}</small>`;
 
-function liveStats(l) {
+// A model's decode speed over the selected window, else over the longest
+// window in which it generated anything.
+function averageDecode(m) {
+  const order = [win, ...(data.windows || []).map(w => w.name).reverse()];
+  const w = order.find(x => m.aggregates[x] && isNum(m.aggregates[x].decode_tokens_per_sec));
+  return w ? {value: m.aggregates[w].decode_tokens_per_sec, window: w} : null;
+}
+// The decode box, never blank for a model that has generated in retention:
+// the current reading when there is one, else the average, labelled as such.
+function decodeStat(m, current, title) {
+  if (isNum(current)) return stat('Decode', unit(num(current, 1), 'tok/s'), {title});
+  const avg = averageDecode(m);
+  return avg
+    ? stat('Decode avg', unit(num(avg.value, 1), 'tok/s'), {title: `Average output tokens per second while generating, last ${winLabel(avg.window)}`})
+    : stat('Decode', NA, {title});
+}
+
+function liveStats(m) {
+  const l = m.live;
   return stat('Power', unit(num(l.power_watts, 1), 'W'), {carbon: true, title: 'GPU power, 5-minute mean, every GPU the model spans'})
     + stat('CO₂', unit(num(l.co2_grams_per_hour, 1), 'g/h'), {carbon: true, title: 'At current draw and the CAMX grid intensity'})
     + stat('CO₂ / token', isNum(l.co2_mg_per_token) ? unit(num(l.co2_mg_per_token, 3), 'mg') : NA, {carbon: true, title: 'Shown only above 5 tok/s'})
-    + perfStats(isNum(l.decode_tokens_per_sec) ? l.decode_tokens_per_sec : null, l.prompt_tokens_per_sec, l.spec_decode_accept_percent,
+    + perfStats(m, l.decode_tokens_per_sec, l.prompt_tokens_per_sec, l.spec_decode_accept_percent,
         {decode: 'Output tokens per second while generating (2 min)', prefill: 'Prompt tokens processed per second, cached tokens included (2 min)', spec: 'Draft tokens accepted by speculative decoding (15 min)'})
     + stat('Run / wait', `${compact(l.requests_running)} / ${compact(l.requests_waiting)}`, {title: 'Peak requests running / waiting over the last 2 minutes'})
     + stat('KV cache', pct(l.kv_cache_usage_percent), {title: 'Peak KV cache usage over the last 2 minutes'})
     + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median (15 min)'});
 }
-function windowStats(a) {
+function windowStats(m, a) {
   if (!a) return '';
   return stat('Energy', energy(a.energy_kwh), {carbon: true, title: `${num(a.serving_hours, 1)} h serving`})
     + stat('CO₂', grams(a.co2_grams), {carbon: true})
     + stat('Energy / token', isNum(a.joules_per_token) ? unit(num(a.joules_per_token, 2), 'J') : NA, {carbon: true, title: 'All serving energy over prompt + generated tokens'})
-    + perfStats(a.decode_tokens_per_sec, a.prompt_tokens_per_sec_active, a.spec_decode_accept_percent,
+    + perfStats(m, a.decode_tokens_per_sec, a.prompt_tokens_per_sec_active, a.spec_decode_accept_percent,
         {decode: 'Output tokens per second while generating', prefill: 'Prompt tokens processed per second while working (above 5 tok/s), cached tokens included', spec: 'Draft tokens accepted by speculative decoding'});
 }
 // Performance boxes shared by the live and window rows: decode speed, prefill
 // (prompt tokens/s) and speculative-decoding acceptance.
-function perfStats(decode, prefill, spec, titles) {
-  return stat('Decode', isNum(decode) ? unit(num(decode, 1), 'tok/s') : NA, {title: titles.decode})
+function perfStats(m, decode, prefill, spec, titles) {
+  return decodeStat(m, decode, titles.decode)
     + stat('Prefill', isNum(prefill) ? unit(compact(prefill), 'tok/s') : NA, {title: titles.prefill})
     + stat('Spec accept', pct(spec), {title: titles.spec});
 }
@@ -549,9 +567,9 @@ function card(m) {
       </div>
       ${statusTag(m)}
     </div>
-    ${m.live ? `<div class="stats">${liveStats(m.live)}</div>` : ''}
+    ${m.live ? `<div class="stats">${liveStats(m)}</div>` : ''}
     ${winHead}
-    ${pick.agg ? `<div class="stats">${windowStats(pick.agg)}</div>` : '<p class="empty">No data in Prometheus’s retention.</p>'}
+    ${pick.agg ? `<div class="stats">${windowStats(m, pick.agg)}</div>` : '<p class="empty">No data in Prometheus’s retention.</p>'}
     ${strip(m, win)}
     <div class="card-foot"><span>${isOnline(m) ? 'Serving now' : 'Last seen ' + timeAgo(m.last_seen)}</span><span></span></div>
   </article>`;
@@ -654,9 +672,8 @@ function renderSheetHead() {
     ${m.description ? `<p class="desc">${esc(m.description)}</p>` : ''}
     <p class="meta">${esc(hardware(m))} · served as ${served} · first seen ${firstSeen(m)} · ${isOnline(m) ? 'serving now' : 'last seen ' + when(m.last_seen) + ' (' + timeAgo(m.last_seen) + ')'}</p>
     ${l ? `<div class="stats-head"><span>Now</span><span>updated ${new Date(data.updated_at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}</span></div>
-    <div class="stats">${liveStats(l)}
+    <div class="stats">${liveStats(m)}
       ${stat('Prompt', unit(num(l.prompt_tokens_per_sec, 1), 'tok/s'))}
-      ${stat('Decode speed', isNum(l.decode_tokens_per_sec) ? unit(num(l.decode_tokens_per_sec, 1), 'tok/s') : NA, {title: 'Generation speed while generating (2 min)'})}
       ${stat('GPU util', pct(l.gpu_util_percent), {title: 'Mean over every GPU the model spans (5 min)'})}
       ${stat('Requests', unit(num(l.requests_per_hour, 1), '/h'), {title: 'Completed requests per hour (15 min)'})}
       ${stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token (15 min; withheld below 20 requests)'})}
@@ -665,12 +682,11 @@ function renderSheetHead() {
       ${stat('Spec-decode accept', pct(l.spec_decode_accept_percent))}
     </div>` : ''}
     ${a ? `<div class="stats-head"><span>Last ${winLabel(pick.window)}${pick.fallback ? ` (no data in ${winLabel(win)})` : ''}</span><span>${pct(a.uptime_percent)} uptime · ${num(a.serving_hours, 1)} h serving</span></div>
-    <div class="stats">${windowStats(a)}
+    <div class="stats">${windowStats(m, a)}
       ${stat('Mean power', unit(num(a.power_watts, 1), 'W'), {carbon: true, title: a.active_hours > 0 ? `${num(a.active_power_watts, 0)} W while working` : ''})}
       ${stat('CO₂ / token', isNum(a.co2_mg_per_token) ? unit(num(a.co2_mg_per_token, 3), 'mg') : NA, {carbon: true, title: isNum(a.co2_mg_per_token_active) ? `${num(a.co2_mg_per_token_active, 4)} mg counting only working time` : ''})}
       ${stat('Tokens in / out', `${compact(a.prompt_tokens)} / ${compact(a.generation_tokens)}`)}
       ${stat('Requests', compact(a.requests), {title: isNum(a.mean_prompt_tokens) ? `Mean ${compact(a.mean_prompt_tokens)} → ${compact(a.mean_generation_tokens)} tokens per request` : ''})}
-      ${stat('Decode speed', isNum(a.decode_tokens_per_sec) ? unit(num(a.decode_tokens_per_sec, 1), 'tok/s') : NA)}
       ${stat('E2E p50 / p95', isNum(a.e2e_p50_seconds) ? `${secs(a.e2e_p50_seconds)} / ${secs(a.e2e_p95_seconds)}` : NA)}
     </div>
     ${isNum(fw) ? `<p class="frontier">~${compact(fw)}× less energy than a frontier-scale deployment would use for the same work (<a href="/methodology#where">estimate</a>).</p>` : ''}` : ''}

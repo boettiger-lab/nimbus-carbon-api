@@ -60,7 +60,7 @@ func TestLiveStatusAndCarbon(t *testing.T) {
 	}
 	ds, qw := models[0], models[1]
 	if ds.ID != "deepseek-v4-flash" || ds.Status != "generating" {
-		t.Errorf("first model = %s/%s, want deepseek generating first", ds.ID, ds.Status)
+		t.Errorf("first model = %s/%s, want deepseek first and generating", ds.ID, ds.Status)
 	}
 	if qw.Status != "idle" {
 		t.Errorf("qwen status = %s, want idle", qw.Status)
@@ -418,5 +418,25 @@ func TestLiveGaugesUsePeakWindow(t *testing.T) {
 	s.refreshLive()
 	if ms = s.Models(); len(ms) == 1 && ms[0].Live != nil {
 		t.Errorf("stopped member still live: %+v", ms[0].Live)
+	}
+}
+
+// TestOnlineOrderIsFixed: online cards keep their places whichever of them is
+// generating and whichever was scraped last, so the dashboard does not shuffle
+// on every refresh.
+func TestOnlineOrderIsFixed(t *testing.T) {
+	now := time.Unix(1_790_000_000, 0)
+	s, f := newTestScraper(now)
+	q := s.liveQueries()
+	for i := 0; i < 4; i++ {
+		a, b := float64(i%2), float64((i+1)%2)
+		f.instant[q["running"]] = []prom.Result{res("deepseek-v4-flash", "nimbus2", a), res("qwen", "nimbus", b)}
+		seen := float64(now.Unix()) + float64(i)*60
+		f.instant[q["lastseen"]] = []prom.Result{res("deepseek-v4-flash", "nimbus2", seen+a*30), res("qwen", "nimbus", seen+b*30)}
+		s.refreshLive()
+		ms := s.Models()
+		if len(ms) != 2 || ms[0].ID != "deepseek-v4-flash" || ms[1].ID != "qwen" {
+			t.Fatalf("refresh %d: order changed: %s, %s", i, ms[0].ID, ms[1].ID)
+		}
 	}
 }
