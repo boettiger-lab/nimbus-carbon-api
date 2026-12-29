@@ -44,8 +44,8 @@
   running on the lab's Kubernetes cluster
   (<a href="https://github.com/boettiger-lab/k8s" target="_blank">boettiger-lab/k8s</a>) —
   one card per <strong>served model</strong>, whether it is running now or not. Power is
-  attributed per vLLM served name and the node whose API server exports its metrics
-  (<code>qwen@nimbus</code>, <code>deepseek-v4-flash@nimbus2</code>), and those records
+  attributed per served model name and the node whose API server exports its metrics
+  (<code>qwen4-35b-a3b@nimbus</code>, <code>deepseek-v41-flash-1214@nimbus2</code>), and those records
   are then combined into one card per model: the same model served on two nodes is one
   card, with energy, tokens and requests summed, ratios recomputed from the sums, and
   latency percentiles taken from the combined histograms. A node that switches models
@@ -86,7 +86,7 @@ sum by (node) (
 (max by (node, namespace, model_name) (vllm:num_requests_running{...}) * 0 + 1)</code></pre>
 <p>
   The live figure wraps DCGM in <code>avg_over_time(...[5m])</code> to smooth short
-  spikes. Measurements are scraped every 30 seconds.
+  spikes. GPU power is sampled every minute and the model servers every 10 seconds.
 </p>
 <div class="callout">
   <p><strong>Power is node-total, attributed by time.</strong> DCGM attributes each GPU's
@@ -98,11 +98,11 @@ sum by (node) (
   speech-to-text, say — is attributed to nothing and stays out of every total.</p>
 </div>
 <div class="callout">
-  <p><strong>Tensor-parallel models span nodes.</strong> DeepSeek-V4-Flash runs TP2 across
-  nimbus2 and nimbus4. Only the head (nimbus2) exports vLLM metrics, but both ranks draw
-  power, so the node config lists <code>"power_hosts": ["nimbus2", "nimbus4"]</code> and
-  the worker's watts are relabelled to the head before the join. A host can be claimed by
-  only one node, so no joule is counted twice.</p>
+  <p><strong>Tensor-parallel models span nodes.</strong> DeepSeek-V4.1-Flash runs TP2 across
+  nimbus2 and nimbus4. Only the head (nimbus2) exports serving metrics, but both ranks draw
+  power, so that model's configuration lists <code>"power_hosts": ["nimbus2", "nimbus4"]</code> and
+  the worker's watts are relabelled to the head before the join. The claim belongs to the
+  model, so a single-GPU model served later on nimbus2 is not charged for nimbus4.</p>
   <p>A pair's worker can also be a node in its own right: nimbus3 serves single-box models
   in rotation and is the worker of TP2 pairs headed on nimbus. The pair then claims
   nimbus3 for itself, and nimbus3's watts go to the pair only at minutes when the pair is
@@ -119,7 +119,9 @@ sum by (node) (
 
 <h2>Step 2 — Token Throughput (Prompt + Generation)</h2>
 <p>
-  Token throughput is read from vLLM's built-in Prometheus metrics. Two counters are
+  Token throughput is read from the metrics each model server exports. The models run on
+  different engines (vLLM, TensorFold and Basalt), whose metrics are read under vLLM's
+  <code>vllm:</code> names. Two counters are
   tracked separately and summed into a total token rate:
 </p>
 <pre><code>-- Output (decode) tokens generated per second (2-minute window --
@@ -137,7 +139,7 @@ sum by (node, namespace, model_name) (
   <p><strong>Why the <code>node</code> filter matters:</strong> every model runs
   in the same <code>vllm</code> namespace. Grouping by namespace alone would sum one
   node's tokens into the other's row while its watts stayed node-scoped, understating
-  CO₂ per token. Every vLLM query here is filtered and grouped by node <em>and</em>
+  CO₂ per token. Every query here is filtered and grouped by node <em>and</em>
   namespace.</p>
 </div>
 <p>
@@ -160,8 +162,8 @@ sum by (node, namespace, model_name) (
   input-to-output ratio of roughly 2:1. Real-world API data (OpenRouter, 2025) shows that
   programming prompts — the dominant agentic use case — routinely exceed 20,000 input tokens
   and grew ~4× in average length from early 2024 to late 2025.</p>
-  <p>If CO₂/token were computed over output tokens only, it would overstate the per-token cost
-  by 10–20×. The dashboard uses <em>total tokens</em> (input + output) as the denominator, so
+  <p>If CO₂/token were computed over output tokens only, the figure would be roughly 100×
+  higher on recent traffic. The dashboard uses <em>total tokens</em> (input + output) as the denominator, so
   reported CO₂/token reflects the full energy cost amortized across every token the GPU
   processed.</p>
 </div>
@@ -183,7 +185,7 @@ sum by (node, namespace, model_name) (
 </p>
 <ul style="color:#cbd5e1; padding-left:1.5rem; margin:0.5rem 0 1rem;">
   <li><strong>Now</strong> (online models only) — the model's current state: 5-minute power,
-  2-minute token rates, 15-minute request and latency figures, instant engine gauges.</li>
+  2-minute token rates, 15-minute request and latency figures, and 2-minute queue and KV-cache figures.</li>
   <li><strong>Window</strong> — energy, CO₂ and CO₂ per 1,000 tokens over the last 24 h, 7 d or 15 d
   (the window selector), recomputed from Prometheus every five minutes. 15 days is the
   cluster's Prometheus retention, so it is the longest window offered; a model with no
@@ -326,7 +328,7 @@ CO₂_mg/token = P_watts × intensity_kg/kWh × (1e6 mg/kg) / (3.6e6 J/kWh) / to
                + prompt_tokens_per_sec × 0.5                 # marginal prefill
                + generation_tokens_per_sec × 6.0             # marginal decode
 
-ratio = frontier_watts / nrp_measured_watts</code></pre>
+ratio = frontier_watts / measured_working_watts</code></pre>
 <p>
   This formula is applied to each of our models using its <strong>actual observed</strong>
   prompt and generation token rates while working (tokens over working time in the
@@ -375,9 +377,9 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   "~N× less energy than a frontier-scale deployment (estimate)" — computed as
   <code>frontier_watts / measured_working_watts</code>, with the frontier side fed the
   model's own working-time prompt and generation rates. It is informational, not a
-  verdict, and is not colored. No per-model number on the page is colored against the
-  others either: the models are different sizes on different hardware, and ranking the
-  GB10s against a pair of RTX 8000s would present that as a judgment.
+  verdict, and is not colored. The cards do not color a
+  model's numbers against the others, because the models are different sizes on different
+  hardware. The <a href="#leaderboard">leaderboard</a> does rank them, as a record of use.
 </p>
 
 <h3>Energy per token (J/token)</h3>
@@ -405,12 +407,13 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   weights. A dense 31B model may therefore have higher J/token than a 397B MoE, because the
   MoE only activates ~60B parameters per token</li>
 </ul>
-<h3>Leaderboard</h3>
+<h3 id="leaderboard">Leaderboard</h3>
 <p>
   The leaderboard ranks models by generated tokens, by the decode speed one request sees, and
   by CO₂ per 1,000 tokens, all over the selected window. Models that generated fewer than
   10,000 tokens are left out of the speed and CO₂ rankings. Models differ in size and in the
-  requests they receive, so the rankings describe use and are not a benchmark.
+  requests they receive, so the rankings describe use and are not a benchmark. Models now
+  offline are included when they have data in the window.
 </p>
 <h3>Energy per request</h3>
 <p>
@@ -418,15 +421,17 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   the requests completed. It includes the power models draw while idle, so it rises when
   traffic is light.
 </p>
+<h3>Headline figures</h3>
 <p>
-  The token total at the top counts generated tokens only. Prompt tokens are far more
-  numerous, and most of them are read from the prefix cache.
+  <strong>Generating now</strong> adds up the Decode speeds shown on the cards. <strong>Tokens
+  generated</strong> counts output tokens only, because prompt tokens are far more
+  numerous and most of them are read from the prefix cache.
 </p>
 
 <h3>Live activity metrics</h3>
 <p>
   Beside the carbon figures, each card reports the model's engine state and service
-  quality, read directly from vLLM and DCGM. Engine gauges are absolute readings — a
+  quality, read from the model server and DCGM. Engine gauges are absolute readings — a
   zero is as meaningful as any other value — so they are not gated on throughput.
   Latency percentiles are gated on request count (below):
 </p>
