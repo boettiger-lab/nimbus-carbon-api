@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -888,7 +889,9 @@ func (s *Scraper) availability(win Window, now time.Time) map[string]*Availabili
 // --- assembly -------------------------------------------------------------
 
 // Models returns one card per model (see cardKey) seen in live state or in
-// any window, generating first, then idle, then offline by most recently seen.
+// any window: online cards first in a fixed order, then offline ones by most
+// recently seen. Online order ignores generating/idle and last-seen on purpose:
+// both change from one refresh to the next, so cards would trade places.
 func (s *Scraper) Models() []*Model {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -983,14 +986,17 @@ func (s *Scraper) Models() []*Model {
 		out = append(out, m)
 	}
 
-	rank := map[string]int{"generating": 0, "idle": 1, "offline": 2}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
-		if rank[a.Status] != rank[b.Status] {
-			return rank[a.Status] < rank[b.Status]
+		aOff, bOff := a.Status == "offline", b.Status == "offline"
+		if aOff != bOff {
+			return bOff
 		}
-		if a.LastSeen != nil && b.LastSeen != nil && !a.LastSeen.Equal(*b.LastSeen) {
+		if aOff && a.LastSeen != nil && b.LastSeen != nil && !a.LastSeen.Equal(*b.LastSeen) {
 			return a.LastSeen.After(*b.LastSeen)
+		}
+		if x, y := strings.ToLower(a.ID), strings.ToLower(b.ID); x != y {
+			return x < y
 		}
 		return a.ID < b.ID
 	})
