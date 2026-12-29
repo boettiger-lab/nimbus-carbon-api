@@ -405,6 +405,17 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   weights. A dense 31B model may therefore have higher J/token than a 397B MoE, because the
   MoE only activates ~60B parameters per token</li>
 </ul>
+<h3>Energy per request</h3>
+<p>
+  The figure at the top of the page is the GPU energy of every model in the window divided by
+  the requests completed. It includes the power models draw while idle, so it rises when
+  traffic is light.
+</p>
+<p>
+  The token total at the top counts generated tokens only. Prompt tokens are far more
+  numerous, and most of them are read from the prefix cache.
+</p>
+
 <h3>Live activity metrics</h3>
 <p>
   Beside the carbon figures, each card reports the model's engine state and service

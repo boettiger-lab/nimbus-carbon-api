@@ -454,28 +454,28 @@ function renderControls() {
     `Cards show live numbers and energy over the last ${winLabel(win)}; idle serving time counts. Click a card for charts.${retention}`;
 }
 
-function tile(label, value, unit) {
-  return `<div class="tile"><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-unit">${unit}</div></div>`;
+function tile(label, value, unit, title = '') {
+  return `<div class="tile"${title ? ` title="${esc(title)}"` : ''}><div class="tile-label">${label}</div><div class="tile-value">${value}</div><div class="tile-unit">${unit}</div></div>`;
 }
 
 function renderSummary() {
-  const ms = data.models || [];
-  const up = ms.filter(m => m.live);
-  const w = up.reduce((s, m) => s + m.live.power_watts, 0);
-  const co2h = up.reduce((s, m) => s + m.live.co2_grams_per_hour, 0);
-  const tok = up.reduce((s, m) => s + m.live.prompt_tokens_per_sec + m.live.generation_tokens_per_sec, 0);
-  const aggs = ms.map(m => m.aggregates[win]).filter(Boolean);
-  const kwh = aggs.reduce((s, a) => s + a.energy_kwh, 0);
-  const g = aggs.reduce((s, a) => s + a.co2_grams, 0);
-  const tokens = aggs.reduce((s, a) => s + a.prompt_tokens + a.generation_tokens, 0);
-  const mgPerK = tokens > 0 ? g * 1e6 / tokens : null;
+  const sum = (list, f) => list.reduce((s, x) => s + (f(x) || 0), 0);
+  const ms = data.models || [], live = ms.map(m => m.live).filter(Boolean), aggs = ms.map(m => m.aggregates[win]).filter(Boolean);
+  const gen = sum(aggs, a => a.generation_tokens), prompt = sum(aggs, a => a.prompt_tokens), reqs = sum(aggs, a => a.requests);
+  const cached = prompt > 0 ? 100 * sum(aggs, a => a.prompt_tokens * (a.prefix_cache_hit_percent || 0) / 100) / prompt : null;
+  const kwh = sum(aggs, a => a.energy_kwh), g = sum(aggs, a => a.co2_grams);
+  const minutes = 60 * Math.max(0, ...aggs.map(a => a.covered_hours));
+  // The cards' own numbers added up, so the tile and the cards always agree.
+  const speed = sum(live, l => l.decode_tokens_per_sec);
+  const run = Math.round(10 * sum(live, l => isNum(l.requests_running_mean) ? l.requests_running_mean : l.requests_running)) / 10, wait = sum(live, l => l.requests_waiting);
+  const w = winLabel(win);
   document.getElementById('summary').innerHTML =
-      tile('GPU power now', num(w, 1) + ' W', 'serving models only')
-    + tile('CO₂ now', num(co2h, 1) + ' g/h', 'at current draw')
-    + tile('Tokens now', num(tok, 1) + ' /s', 'prompt + generated')
-    + tile(`Energy, ${winLabel(win)}`, energy(kwh), `${aggs.length} model${aggs.length === 1 ? '' : 's'} served`)
-    + tile(`CO₂, ${winLabel(win)}`, grams(g), `${compact(tokens)} tokens`)
-    + tile('CO₂ per 1K tokens', isNum(mgPerK) ? num(mgPerK, 2) + ' mg' : NA, `all serving energy, ${winLabel(win)}`);
+      tile(`Tokens generated, ${w}`, compact(gen), `from ${compact(prompt)} prompt tokens` + (isNum(cached) ? `, ${num(cached, 0)}% cached` : ''))
+    + tile(`Requests, ${w}`, compact(reqs), minutes > 0 ? `${num(reqs / minutes, 1)} per minute on average` : '')
+    + tile('Generating now', `${num(speed, 0)} tok/s`, `${num(run, run % 1 ? 1 : 0)} requests running, ${compact(wait)} waiting`, "The models' Decode speeds added up")
+    + tile(`Energy, ${w}`, energy(kwh), `${num(sum(live, l => l.power_watts), 0)} W now`, 'GPU energy of every model while it was serving, idle time included')
+    + tile(`CO₂, ${w}`, grams(g), `${num(sum(live, l => l.co2_grams_per_hour), 1)} g/h now`)
+    + tile(`Energy per request, ${w}`, reqs > 0 ? num(1000 * kwh / reqs, 2) + ' Wh' : NA, reqs > 0 ? `${num(1000 * g / reqs, 0)} mg CO₂, idle power included` : '', 'All GPU energy in the window divided by the requests completed');
 }
 
 // ---- cards -----------------------------------------------------------------
