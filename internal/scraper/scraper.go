@@ -84,7 +84,7 @@ type Aggregate struct {
 
 	DecodeTokensPerSec *float64 `json:"decode_tokens_per_sec,omitempty"`             // engine, as in Live
 	DecodePerRequest   *float64 `json:"decode_tokens_per_sec_per_request,omitempty"` // as in Live
-	// Throughput while active, the frontier comparison's input.
+	// Throughput while active; the dashboard's Prefill figure.
 	PromptTokensPerSecActive *float64 `json:"prompt_tokens_per_sec_active,omitempty"`
 	GenTokensPerSecActive    *float64 `json:"generation_tokens_per_sec_active,omitempty"`
 	TTFTP50Seconds           *float64 `json:"ttft_p50_seconds,omitempty"`

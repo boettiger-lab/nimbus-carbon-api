@@ -44,8 +44,8 @@
   running on the lab's Kubernetes cluster
   (<a href="https://github.com/boettiger-lab/k8s" target="_blank">boettiger-lab/k8s</a>) —
   one card per <strong>served model</strong>, whether it is running now or not. Power is
-  attributed per vLLM served name and the node whose API server exports its metrics
-  (<code>qwen@nimbus</code>, <code>deepseek-v4-flash@nimbus2</code>), and those records
+  attributed per served model name and the node whose API server exports its metrics
+  (<code>qwen4-35b-a3b@nimbus</code>, <code>deepseek-v41-flash-1214@nimbus2</code>), and those records
   are then combined into one card per model: the same model served on two nodes is one
   card, with energy, tokens and requests summed, ratios recomputed from the sums, and
   latency percentiles taken from the combined histograms. A node that switches models
@@ -86,7 +86,7 @@ sum by (node) (
 (max by (node, namespace, model_name) (vllm:num_requests_running{...}) * 0 + 1)</code></pre>
 <p>
   The live figure wraps DCGM in <code>avg_over_time(...[5m])</code> to smooth short
-  spikes. Measurements are scraped every 30 seconds.
+  spikes. GPU power is sampled every minute and the model servers every 10 seconds.
 </p>
 <div class="callout">
   <p><strong>Power is node-total, attributed by time.</strong> DCGM attributes each GPU's
@@ -98,11 +98,11 @@ sum by (node) (
   speech-to-text, say — is attributed to nothing and stays out of every total.</p>
 </div>
 <div class="callout">
-  <p><strong>Tensor-parallel models span nodes.</strong> DeepSeek-V4-Flash runs TP2 across
-  nimbus2 and nimbus4. Only the head (nimbus2) exports vLLM metrics, but both ranks draw
-  power, so the node config lists <code>"power_hosts": ["nimbus2", "nimbus4"]</code> and
-  the worker's watts are relabelled to the head before the join. A host can be claimed by
-  only one node, so no joule is counted twice.</p>
+  <p><strong>Tensor-parallel models span nodes.</strong> DeepSeek-V4.1-Flash runs TP2 across
+  nimbus2 and nimbus4. Only the head (nimbus2) exports serving metrics, but both ranks draw
+  power, so that model's configuration lists <code>"power_hosts": ["nimbus2", "nimbus4"]</code> and
+  the worker's watts are relabelled to the head before the join. The claim belongs to the
+  model, so a single-GPU model served later on nimbus2 is not charged for nimbus4.</p>
   <p>A pair's worker can also be a node in its own right: nimbus3 serves single-box models
   in rotation and is the worker of TP2 pairs headed on nimbus. The pair then claims
   nimbus3 for itself, and nimbus3's watts go to the pair only at minutes when the pair is
@@ -119,7 +119,9 @@ sum by (node) (
 
 <h2>Step 2 — Token Throughput (Prompt + Generation)</h2>
 <p>
-  Token throughput is read from vLLM's built-in Prometheus metrics. Two counters are
+  Token throughput is read from the metrics each model server exports. The models run on
+  different engines (vLLM, TensorFold and Basalt), whose metrics are read under vLLM's
+  <code>vllm:</code> names. Two counters are
   tracked separately and summed into a total token rate:
 </p>
 <pre><code>-- Output (decode) tokens generated per second (2-minute window --
@@ -137,7 +139,7 @@ sum by (node, namespace, model_name) (
   <p><strong>Why the <code>node</code> filter matters:</strong> every model runs
   in the same <code>vllm</code> namespace. Grouping by namespace alone would sum one
   node's tokens into the other's row while its watts stayed node-scoped, understating
-  CO₂ per token. Every vLLM query here is filtered and grouped by node <em>and</em>
+  CO₂ per token. Every query here is filtered and grouped by node <em>and</em>
   namespace.</p>
 </div>
 <p>
@@ -160,8 +162,8 @@ sum by (node, namespace, model_name) (
   input-to-output ratio of roughly 2:1. Real-world API data (OpenRouter, 2025) shows that
   programming prompts — the dominant agentic use case — routinely exceed 20,000 input tokens
   and grew ~4× in average length from early 2024 to late 2025.</p>
-  <p>If CO₂/token were computed over output tokens only, it would overstate the per-token cost
-  by 10–20×. The dashboard uses <em>total tokens</em> (input + output) as the denominator, so
+  <p>If CO₂/token were computed over output tokens only, the figure would be roughly 100×
+  higher on recent traffic. The dashboard uses <em>total tokens</em> (input + output) as the denominator, so
   reported CO₂/token reflects the full energy cost amortized across every token the GPU
   processed.</p>
 </div>
@@ -183,7 +185,7 @@ sum by (node, namespace, model_name) (
 </p>
 <ul style="color:#cbd5e1; padding-left:1.5rem; margin:0.5rem 0 1rem;">
   <li><strong>Now</strong> (online models only) — the model's current state: 5-minute power,
-  2-minute token rates, 15-minute request and latency figures, instant engine gauges.</li>
+  2-minute token rates, 15-minute request and latency figures, and 2-minute queue and KV-cache figures.</li>
   <li><strong>Window</strong> — energy, CO₂ and CO₂ per 1,000 tokens over the last 24 h, 7 d or 15 d
   (the window selector), recomputed from Prometheus every five minutes. 15 days is the
   cluster's Prometheus retention, so it is the longest window offered; a model with no
@@ -270,116 +272,6 @@ CO₂_mg/token = P_watts × intensity_kg/kWh × (1e6 mg/kg) / (3.6e6 J/kWh) / to
   decode.
 </p>
 
-<h3>Commercial frontier comparison — per-model physics estimate</h3>
-<p>
-  Rather than comparing against a fixed hypothetical workload, the dashboard computes
-  a <strong>per-model, apples-to-apples power comparison</strong>: for each of our models'
-  actual observed token throughput (prompt and generation rates), what total power would
-  a commercial frontier model draw to serve the same tokens at the same rate?
-</p>
-<div class="callout">
-  <p><strong>Key principle:</strong> The comparison holds everything fixed except model
-  size — same tokens, same traffic level, <strong>same grid</strong>. The frontier model's
-  CO₂/token is computed using the same grid carbon intensity as the model it's compared
-  against. This isolates the model size/energy tradeoff: a larger frontier model may produce
-  higher-quality output, but requires substantially more hardware — and therefore more
-  energy — to host and run. Because grid intensity is the same on both sides, the CO₂ ratio
-  equals the watts ratio.</p>
-</div>
-
-<h3>Commercial frontier model specification</h3>
-<p>
-  We model a commercial frontier LLM as a ~1.5 T parameter Mixture-of-Experts (MoE) with
-  ~300 B active parameters per token, served in FP8 on H100-80GB GPUs. This is an
-  informed estimate, not a known architecture — commercial providers (OpenAI, Anthropic,
-  Google) do not publicly disclose hardware configurations or per-query power measurements.
-  The closest available ground truth is Google's measured production figure of
-  <strong>0.24 Wh per median Gemini prompt</strong>
-  (<a href="https://arxiv.org/abs/2508.15734" target="_blank">arXiv:2508.15734</a>, August 2025),
-  covering accelerators, CPU, DRAM, and datacenter overhead. An independent bottom-up analysis
-  estimates a median of <strong>0.34 Wh per query</strong> (IQR: 0.18–0.67 Wh) for models
-  exceeding 200 B parameters on H100 hardware
-  (<a href="https://arxiv.org/abs/2509.20241" target="_blank">arXiv:2509.20241</a>).
-  Our physics-based idle floor of ~5,400 W for 24× H100 GPUs is consistent with these
-  per-query figures at realistic throughput: at 50 tok/s total and 0.34 Wh/query (~700 tokens),
-  the implied power draw is ~87 W above the idle floor, broadly consistent with our
-  marginal energy estimates below.
-</p>
-<table>
-  <tr><th>Parameter</th><th>Value</th><th>Derivation</th></tr>
-  <tr><td>Total parameters</td><td>~1.5 T</td><td>Frontier MoE estimate (2026)</td></tr>
-  <tr><td>Active parameters/token</td><td>~300 B</td><td>Typical MoE activation ratio</td></tr>
-  <tr><td>Weight memory (FP8)</td><td>~1.5 TB</td><td>1 byte/param × 1.5 T params</td></tr>
-  <tr><td>Minimum GPUs</td><td>24× H100-80GB</td><td>1.92 TB total HBM for weights + KV cache + activations</td></tr>
-  <tr><td>Idle power</td><td>225 W/GPU × 24 = <strong>5,400 W</strong></td><td>H100 SXM measured idle</td></tr>
-</table>
-
-<h3>Marginal token energy (above idle)</h3>
-<table>
-  <tr><th>Phase</th><th>Marginal energy</th><th>Derivation</th></tr>
-  <tr><td>Prefill (input tokens)</td><td>0.5 J/token</td><td>Compute-bound: 600 GFLOPS/token, 24× H100 at 60% util → 23,700 tok/s; additional power (700−225)×24 = 11,400 W → 0.48 J/tok</td></tr>
-  <tr><td>Decode (output tokens)</td><td>6 J/token</td><td>Memory-bandwidth-bound at low batch (B≈1–4, matching our traffic): must load 300 GB active weights per step; 80.4 TB/s → 270 tok/s; ~3,000 W additional → ~11 J at B=1, ~4 J at B=4</td></tr>
-</table>
-
-<h3>Per-model comparison formula</h3>
-<pre><code>frontier_watts = 24 × 225                                   # idle floor: 5,400 W
-               + prompt_tokens_per_sec × 0.5                 # marginal prefill
-               + generation_tokens_per_sec × 6.0             # marginal decode
-
-ratio = frontier_watts / nrp_measured_watts</code></pre>
-<p>
-  This formula is applied to each of our models using its <strong>actual observed</strong>
-  prompt and generation token rates while working (tokens over working time in the
-  selected window), against its measured working power — see
-  <a href="#where">where the comparison appears</a>.
-</p>
-
-<h3>Example: nimbus at typical light traffic</h3>
-<pre><code>nimbus measured: 11 W  (1× GB10, real DCGM reading)
-Prompt rate:      40 tok/s
-Generation rate:   1 tok/s
-
-Commercial frontier equivalent:
-  Idle floor:    24 × 225 = 5,400 W
-  Prefill:       40 × 0.5 =    20 W
-  Decode:         1 × 6.0 =     6 W
-  Total:                     5,426 W
-
-Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.</code></pre>
-
-<div class="callout">
-  <p><strong>Why this is fair:</strong> Both sides include hosting costs. nimbus draws
-  ~11 W to keep its single GB10 powered; the commercial frontier would draw ~5,400 W just
-  to keep 24× H100 GPUs powered and its models loaded in memory. The comparison reflects
-  the real energy cost of maintaining each capability, not an idealized marginal-only
-  estimate for one side — and it is not a judgment of "utilization" on either side: nimbus
-  idling low is exactly what a well-designed single-user desktop-class chip should do, and
-  a large commercial cluster's idle floor reflects it serving many concurrent users, not
-  being poorly managed.</p>
-</div>
-<div class="callout">
-  <p><strong>What this doesn't measure:</strong> our figures are GPU power only (no CPU,
-  DRAM, PUE). Applying a typical 1.5–2× system-overhead correction to both sides would
-  preserve the ratio. Commercial cloud PUE (~1.1–1.3) vs. research facility PUE may
-  differ slightly but does not change the order-of-magnitude comparison.</p>
-</div>
-
-<p>
-  Each model's drill-down also shows tokens in and out and the mean tokens per
-  request, for transparency about the workload driving the comparison.
-</p>
-
-<h3 id="where">Where the comparison appears</h3>
-<p>
-  In a model's drill-down, a model that did any work in the window shows one line —
-  "~N× less energy than a frontier-scale deployment (estimate)" — computed as
-  <code>frontier_watts / measured_working_watts</code>, with the frontier side fed the
-  model's own working-time prompt and generation rates. It is informational, not a
-  verdict, and is not colored. No per-model number on the page is colored against the
-  others either: the models are different sizes on different hardware, and ranking the
-  GB10s against a pair of RTX 8000s would present that as a judgment.
-</p>
-
 <h3>Energy per token (J/token)</h3>
 <p>
   <strong>J/token</strong> (joules per token) is a hardware- and grid-neutral measure of
@@ -405,12 +297,13 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   weights. A dense 31B model may therefore have higher J/token than a 397B MoE, because the
   MoE only activates ~60B parameters per token</li>
 </ul>
-<h3>Leaderboard</h3>
+<h3 id="leaderboard">Leaderboard</h3>
 <p>
   The leaderboard ranks models by generated tokens, by the decode speed one request sees, and
   by CO₂ per 1,000 tokens, all over the selected window. Models that generated fewer than
   10,000 tokens are left out of the speed and CO₂ rankings. Models differ in size and in the
-  requests they receive, so the rankings describe use and are not a benchmark.
+  requests they receive, so the rankings describe use and are not a benchmark. Models now
+  offline are included when they have data in the window.
 </p>
 <h3>Energy per request</h3>
 <p>
@@ -418,15 +311,17 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   the requests completed. It includes the power models draw while idle, so it rises when
   traffic is light.
 </p>
+<h3>Headline figures</h3>
 <p>
-  The token total at the top counts generated tokens only. Prompt tokens are far more
-  numerous, and most of them are read from the prefix cache.
+  <strong>Generating now</strong> adds up the Decode speeds shown on the cards. <strong>Tokens
+  generated</strong> counts output tokens only, because prompt tokens are far more
+  numerous and most of them are read from the prefix cache.
 </p>
 
 <h3>Live activity metrics</h3>
 <p>
   Beside the carbon figures, each card reports the model's engine state and service
-  quality, read directly from vLLM and DCGM. Engine gauges are absolute readings — a
+  quality, read from the model server and DCGM. Engine gauges are absolute readings — a
   zero is as meaningful as any other value — so they are not gated on throughput.
   Latency percentiles are gated on request count (below):
 </p>
@@ -506,14 +401,6 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   <li>Carbon intensity values are annual averages; real-time grid mix varies hour-to-hour</li>
   <li>DCGM reports a single power reading per GPU; we cannot decompose energy into prefill vs
     decode phases on our side</li>
-  <li>The commercial frontier model spec is an informed estimate, not a known architecture.
-    No empirical per-token energy measurement exists for GPT-4, Claude 3/3.5/3.7, or Gemini 1.5/2.
-    The closest empirical anchor is Google's production measurement of 0.24 Wh/prompt for Gemini
-    Apps (arXiv:2508.15734). Our physics-based estimate is broadly consistent with this and with
-    independent bottom-up estimates (0.34 Wh median, arXiv:2509.20241)</li>
-  <li>Decode marginal energy (6 J/token) assumes low batch matching our typical traffic;
-    commercial providers batching hundreds of concurrent requests achieve lower per-token
-    decode costs, but also require the same or greater hosting floor</li>
   <li>Agentic energy amplification is highly framework-dependent: measured research-grade
     frameworks show 62–137× energy vs single-turn (arXiv:2506.04301); production systems
     are likely lower but remain poorly characterized in the literature</li>
@@ -575,14 +462,6 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   <tr>
     <td><a href="https://arxiv.org/abs/2512.03024" target="_blank">TokenPowerBench (2025). arXiv:2512.03024.</a></td>
     <td>Comprehensive H100 benchmark of LLM inference power; MoE models ~2–3× more energy-efficient per token than dense equivalents</td>
-  </tr>
-  <tr>
-    <td><a href="https://arxiv.org/abs/2508.15734" target="_blank">Google (2025). <em>Measuring the environmental impact of delivering AI at Google Scale.</em> arXiv.</a></td>
-    <td>Only production-measured energy figure for a frontier commercial model: <strong>0.24 Wh median per Gemini prompt</strong> (August 2025); 33× efficiency gain year-over-year</td>
-  </tr>
-  <tr>
-    <td><a href="https://arxiv.org/abs/2509.20241" target="_blank">Luccioni et al. (2025). <em>Energy Use of AI Inference: Efficiency Pathways and Test-Time Compute.</em> arXiv.</a></td>
-    <td>Best bottom-up estimate for frontier &gt;200B models: <strong>0.34 Wh/query median</strong> (IQR: 0.18–0.67); agentic 15× token multiplier → ~13× energy increase</td>
   </tr>
   <tr>
     <td><a href="https://arxiv.org/abs/2506.04301" target="_blank"><em>The Cost of Dynamic Reasoning.</em> (2025). arXiv.</a></td>
