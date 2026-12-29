@@ -7,12 +7,13 @@
 // nimbus has exactly one node, so the intensity is a fixed constant, not
 // a lookup table.
 //
-// Reference: https://www.epa.gov/egrid
+// Reference: EPA eGRID2023 rev 2, sheet SRL23, CO2 total output emission rate
+// (428.4 lb/MWh). https://www.epa.gov/egrid
 package carbon
 
 // BerkeleyIntensity is the grid carbon intensity for Berkeley, CA (CAMX
-// eGRID 2022 subregion).
-const BerkeleyIntensity = 0.198 // kg CO2/kWh — CAMX (California)
+// eGRID2023 subregion).
+const BerkeleyIntensity = 0.1943 // kg CO2/kWh — CAMX (California)
 
 // GramsPerHour returns grams of CO2 emitted per hour for a given
 // power draw (watts) and grid carbon intensity (kg CO2/kWh).

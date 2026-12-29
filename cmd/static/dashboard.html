@@ -277,7 +277,7 @@
 
 <footer>
   Data from the cluster's own Prometheus (vLLM metrics and DCGM GPU power) ·
-  grid intensity: <a href="https://www.epa.gov/egrid" target="_blank" rel="noopener">EPA eGRID 2022</a>, CAMX ·
+  grid intensity: <a href="https://www.epa.gov/egrid" target="_blank" rel="noopener">EPA eGRID2023</a>, CAMX ·
   <a href="/methodology">Methodology &amp; references</a> · refreshes every 30 s ·
   layout after the <a href="https://nrp.ai/llm-status/" target="_blank" rel="noopener">NRP LLM status page</a>
 </footer>
@@ -917,7 +917,7 @@ function parseStep(s) {
   return (h ? +h[1] * 3600 : 0) + (m ? +m[1] * 60 : 0) + (x ? +x[1] : 0);
 }
 function renderReferenceFrames(g) {
-  const intensity = (data && data.models && data.models[0]) ? data.models[0].carbon_intensity_kg_per_kwh : 0.198;
+  const intensity = (data && data.models && data.models[0]) ? data.models[0].carbon_intensity_kg_per_kwh : 0.1943;
   const fridgeGPerHour = REF.fridgeW / 1000 * intensity * 1000;
   const tiles = [
     ['Miles driven', num(g / REF.carGPerMile, g / REF.carGPerMile < 1 ? 3 : 1), 'average gas car (EPA)'],

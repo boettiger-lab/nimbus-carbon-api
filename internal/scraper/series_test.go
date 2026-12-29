@@ -86,7 +86,7 @@ func TestSeriesTwoMemberCard(t *testing.T) {
 	approx(t, "power step 0", p[t0], 40)
 	approx(t, "power step 1 (both members)", p[t0+60], 80)
 	approx(t, "power step 2", p[t0+120], 38)
-	approx(t, "co2 g/h step 1", line(t, ms, "co2_grams_per_hour", "CO₂")[t0+60], 80*0.198)
+	approx(t, "co2 g/h step 1", line(t, ms, "co2_grams_per_hour", "CO₂")[t0+60], 15.54)
 	approx(t, "gen step 1", line(t, ms, "generation_tokens_per_sec", "All requests")[t0+60], 20)
 	dec := line(t, ms, "generation_tokens_per_sec", "Per request")
 	approx(t, "decode step 0", dec[t0], 40)
