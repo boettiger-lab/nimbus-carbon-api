@@ -441,26 +441,51 @@ func TestOnlineOrderIsFixed(t *testing.T) {
 	}
 }
 
-// TestEngineDecodeCountsConcurrentRequests: two overlapping requests at 45
-// tok/s each are 90 tok/s of engine output; an engine that already times
-// itself is not multiplied, nor is one with no concurrency sample. Its
-// per-request speed comes from its own per-request counters.
-func TestEngineDecodeCountsConcurrentRequests(t *testing.T) {
+// TestDecodeSpeedsAgreeWithConcurrency: on every engine the engine's speed is
+// the per-request speed times the mean number running, so one request running
+// can never show two different speeds.
+func TestDecodeSpeedsAgreeWithConcurrency(t *testing.T) {
 	rc := map[string]map[string]float64{
-		"gen":         {"tf": 90, "basalt": 200, "short": 60, "unfinished": 150},
-		"itl":         {"tf": 2, "basalt": 1, "short": 1, "unfinished": 1},
-		"conc":        {"tf": 2, "basalt": 2},
-		"enginetimed": {"basalt": 1, "unfinished": 1},
-		"req_tok":     {"basalt": 220, "unfinished": 0},
-		"req_s":       {"basalt": 2, "unfinished": 0},
+		"gen":         {"tf": 90, "basalt": 200, "short": 60, "unfinished": 150, "one": 175, "just_done": 0},
+		"itl":         {"tf": 2, "basalt": 1, "short": 1, "unfinished": 1, "one": 1, "just_done": 0},
+		"conc":        {"tf": 2, "basalt": 2, "unfinished": 1.5, "one": 1},
+		"enginetimed": {"basalt": 1, "unfinished": 1, "one": 1, "just_done": 1},
+		"req_tok":     {"basalt": 180, "unfinished": 0, "one": 132, "just_done": 120},
+		"req_s":       {"basalt": 2, "unfinished": 0, "one": 1, "just_done": 1},
 	}
 	setDecode(rc)
-	approx(t, "tf engine", rc["decode"]["tf"], 90)
-	approx(t, "tf per request", rc["decode_req"]["tf"], 45)
-	approx(t, "basalt engine", rc["decode"]["basalt"], 200)
-	approx(t, "basalt per request", rc["decode_req"]["basalt"], 110)
-	if _, ok := rc["decode_req"]["unfinished"]; ok {
-		t.Error("per-request speed reported before any request finished")
+	for k, want := range map[string]float64{"tf": 45, "basalt": 90, "short": 60, "unfinished": 100, "one": 132, "just_done": 120} {
+		approx(t, k+" per request", rc["decode_req"][k], want)
+		approx(t, k+" engine", rc["decode"][k], want*math.Max(1, rc["conc"][k]))
 	}
-	approx(t, "short engine", rc["decode"]["short"], 60)
+}
+
+// TestLiveCardMultipliesOut: the live card's displayed numbers satisfy
+// decode = per request × running exactly as shown, rounding included, and the
+// peak is never below the mean.
+func TestLiveCardMultipliesOut(t *testing.T) {
+	for _, conc := range []float64{0, 1, 1.26, 1.96, 3} {
+		s, f := newTestScraper(time.Unix(1_790_000_000, 0))
+		q := s.liveQueries()
+		one := func(v float64) []prom.Result { return []prom.Result{res("qwen", "nimbus", v)} }
+		f.instant[q["running"]], f.instant[q["running_peak"]] = one(0), one(1)
+		f.instant[q["gen"]], f.instant[q["itl"]] = one(97), one(0.55)
+		f.instant[q["req_tok"]], f.instant[q["req_s"]] = one(91), one(0.69)
+		f.instant[q["enginetimed"]] = one(1)
+		if conc > 0 {
+			f.instant[q["conc"]] = one(conc)
+		}
+		s.refreshLive()
+		l := s.Models()[0].Live
+		if l.DecodeTokensPerSec == nil || l.DecodePerRequest == nil || l.RequestsRunningMean == nil {
+			t.Fatalf("conc %v: a speed or the mean is missing: %+v", conc, l)
+		}
+		approx(t, "decode", *l.DecodeTokensPerSec, round(*l.DecodePerRequest**l.RequestsRunningMean, 1))
+		if conc <= 1 && *l.DecodeTokensPerSec != *l.DecodePerRequest {
+			t.Errorf("one request running, two speeds: %v and %v", *l.DecodeTokensPerSec, *l.DecodePerRequest)
+		}
+		if l.RequestsRunning < *l.RequestsRunningMean {
+			t.Errorf("peak %v below mean %v", l.RequestsRunning, *l.RequestsRunningMean)
+		}
+	}
 }

@@ -113,19 +113,17 @@ func concurrencySampling(w string) string {
 }
 
 // decodeSeries is setDecode at every timestamp: the engine's speed and the
-// speed one request sees.
+// speed one request sees, always related by the concurrency.
 func decodeSeries(plain map[string]map[int64]float64) (engine, perRequest map[int64]float64) {
-	engine, perRequest = ratio(plain["gen"], plain["itl"], 1), map[int64]float64{}
-	requests := ratio(plain["req_tok"], plain["req_s"], 1)
-	for t, v := range engine {
-		if plain["enginetimed"][t] > 0 {
-			if r, ok := requests[t]; ok && r > 0 {
-				perRequest[t] = r
+	timed, finished := ratio(plain["gen"], plain["itl"], 1), ratio(plain["req_tok"], plain["req_s"], 1)
+	engine, perRequest = map[int64]float64{}, map[int64]float64{}
+	for _, src := range []map[int64]float64{timed, finished} {
+		for t := range src {
+			conc := math.Max(1, plain["conc"][t])
+			if v := perRequestSpeed(timed[t], finished[t], conc, plain["enginetimed"][t] > 0); v > 0 {
+				perRequest[t], engine[t] = v, v*conc
 			}
-			continue
 		}
-		perRequest[t] = v
-		engine[t] = v * math.Max(1, plain["conc"][t])
 	}
 	return engine, perRequest
 }

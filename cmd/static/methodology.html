@@ -220,13 +220,15 @@ per request    = increase(generation_tokens) / increase(inter_token_latency_seco
 decode tok/s   = per request × mean(requests running, while any is)     (the engine)
 uptime         = serving_s / (window, clipped to retention)</code></pre>
 <p>
-  <strong>Decode</strong> is the engine's speed: every concurrent request's tokens over the
-  time spent generating. vLLM and TensorFold only add up each request's own decode time,
-  so that time is divided by the mean number of requests running, which makes the engine
-  figure an estimate. Basalt times its engine directly, so its figure is used as is.
-  <strong>Per request</strong> is the speed one request sees. Basalt's comes from its own
-  per-request counters (<code>basalt_generation_tokens_total</code> over
-  <code>basalt_decode_seconds_total</code>), which move only when a request finishes.
+  <strong>Per request</strong> is the decode speed one request sees, and
+  <strong>Decode</strong> is the engine's: per request times the mean number of requests
+  running, on every engine. With one request running the two are equal. vLLM and
+  TensorFold report each request's decode time. Basalt's comes from its per-request
+  counters (<code>basalt_generation_tokens_total</code> over
+  <code>basalt_decode_seconds_total</code>). While no Basalt request has finished in the
+  window, its engine's busy time is used instead, which reads 10–15% higher because it
+  leaves out the gaps between steps. Decode is an estimate, because the number running is
+  sampled every 10 seconds.
 </p>
 <p>
   <strong>All-in CO₂/token</strong> counts every joule the model burned while loaded,
@@ -414,7 +416,8 @@ Ratio: 5,426 / 11 = 493× — nimbus uses 493× less energy for the same tokens.
   <tr><th>Metric</th><th>Source</th><th>Notes</th></tr>
   <tr><td>Running / Queued requests</td><td><code>vllm:num_requests_running</code> /
     <code>vllm:num_requests_waiting</code></td><td>Live concurrency and backlog:
-    the peak over the last 2 minutes (<code>max_over_time</code>), the same window as
+    the mean number running while any is, and the peak number waiting, over the last
+    2 minutes, the same window as
     the token rates that mark a model as generating. An instant read shows 0 / 0
     between a single-stream client's requests even while it is generating</td></tr>
   <tr><td>KV Cache</td><td><code>vllm:kv_cache_usage_perc</code></td><td>Peak over
