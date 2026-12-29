@@ -519,7 +519,7 @@ function liveStats(m) {
     + prefillStat(l.prompt_tokens_per_sec, 'Prompt tokens processed per second, cached tokens included (2 min)')
     + specStat(l.spec_decode_accept_percent, ' (15 min)')
     + stat('KV cache', pct(l.kv_cache_usage_percent), {title: 'Peak share of KV cache held by running requests over the last 2 minutes; 0% between requests'})
-    + stat('TTFT p50', secs(l.ttft_p50_seconds), {title: 'Time to first token, median (15 min; withheld below 20 requests)'});
+    + ttftStat(m, l.ttft_p50_seconds);
 }
 function windowStats(m, a) {
   if (!a) return '';
@@ -537,6 +537,12 @@ function decodeStats(m, engine, perReq, over) {
       {title: `Output tokens per second while generating, all concurrent requests together${over}`}, 'Average output tokens per second while generating')
     + statOrAverage(m, 'Per request', perReq, 'decode_tokens_per_sec_per_request', toks,
       {title: `Decode speed one request sees; lower than Decode when requests overlap${over}`}, 'Average decode speed one request sees');
+}
+// Too few recent requests for a live median: show the window's, labelled with it.
+function ttftStat(m, current) {
+  const w = isNum(current) ? null : averageOf(m, 'ttft_p50_seconds');
+  return w ? stat(`TTFT p50 ${winLabel(w.window)}`, secs(w.value), {title: `Time to first token, median over the last ${winLabel(w.window)}; fewer than 20 requests in the last 15 min`})
+    : stat('TTFT p50', secs(current), {title: 'Time to first token, median (15 min)'});
 }
 const prefillStat = (v, title) => stat('Prefill', isNum(v) ? unit(compact(v), 'tok/s') : NA, {title});
 const specStat = (v, over) => stat('Spec accept', pct(v), {title: `Draft tokens accepted by speculative decoding${over}`});
